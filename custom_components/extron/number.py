@@ -8,6 +8,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .entity import ExtronConfigEntry, ExtronEntity, is_scaler
 from .protocol import MAX_GAIN, MAX_VOLUME, MIN_GAIN, MIN_VOLUME
+from .dsc_entities import is_dsc301, setup_dsc_numbers
 from .scaler_entities import setup_scaler_numbers
 
 
@@ -17,6 +18,9 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the numbers."""
+    if is_dsc301(entry):
+        await setup_dsc_numbers(entry, async_add_entities)
+        return
     if is_scaler(entry):
         await setup_scaler_numbers(entry, async_add_entities)
         return

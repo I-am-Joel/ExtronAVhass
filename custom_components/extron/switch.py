@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .entity import ExtronConfigEntry, ExtronEntity, is_scaler
+from .dsc_entities import is_dsc301, setup_dsc_switches
 from .scaler_entities import setup_scaler_switches
 
 
@@ -18,6 +19,9 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the mute switches."""
+    if is_dsc301(entry):
+        await setup_dsc_switches(entry, async_add_entities)
+        return
     if is_scaler(entry):
         await setup_scaler_switches(entry, async_add_entities)
         return

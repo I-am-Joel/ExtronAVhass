@@ -12,6 +12,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .dsc_entities import dsc_signal_sensors, is_dsc301
 from .entity import ExtronConfigEntry, ExtronEntity
 
 
@@ -23,6 +24,8 @@ async def async_setup_entry(
     """Set up the connection sensor."""
     client = entry.runtime_data.client
     entities: list[BinarySensorEntity] = [ExtronConnection(entry)]
+    if is_dsc301(entry):
+        entities.extend(dsc_signal_sensors(entry))
     for key, label in (
         ("psu1", "Primary power supply"),
         ("psu2", "Secondary power supply"),

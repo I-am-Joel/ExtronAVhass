@@ -22,6 +22,7 @@ from .entity import (
     source_options,
 )
 from .protocol import MAX_OFFSET_MINUTES, MIN_OFFSET_MINUTES
+from .dsc_entities import is_dsc301, setup_dsc_selects
 from .scaler_entities import setup_scaler_selects
 
 LOCK_BY_LABEL = {label: mode for mode, label in LOCK_OPTIONS.items()}
@@ -47,6 +48,9 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the selects."""
+    if is_dsc301(entry):
+        await setup_dsc_selects(entry, async_add_entities)
+        return
     if is_scaler(entry):
         await setup_scaler_selects(entry, async_add_entities)
         return

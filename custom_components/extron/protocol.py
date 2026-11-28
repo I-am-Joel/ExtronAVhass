@@ -530,8 +530,9 @@ async def async_probe(host: str, port: int, password: str = "") -> dict[str, Any
     """Connect once and describe the unit (used by the setup screens).
 
     Understands matrix switchers (over Ethernet, or over a serial bridge that gives no
-    copyright message) and the IN1508 scaling switcher (serial).
+    copyright message), the IN1508 scaling switcher and the DSC 301 HD scaler (serial).
     """
+    from .dsc301 import async_describe_dsc301, is_dsc301_info
     from .in1508 import async_describe_in1508, parse_in_status
 
     link = ExtronLink(host, port, password)
@@ -544,6 +545,11 @@ async def async_probe(host: str, port: int, password: str = "") -> dict[str, Any
             described = await async_describe_in1508(link)
             if described is None:
                 raise ExtronError("Something answered like an IN1508 but is not one")
+            return {**info, **described}
+        if is_dsc301_info(size_line):
+            described = await async_describe_dsc301(link)
+            if described is None:
+                raise ExtronError("Something answered like a DSC 301 HD but is not one")
             return {**info, **described}
         info["size"] = size_line
         size = parse_size(size_line)
@@ -605,6 +611,8 @@ class ExtronClient:
         self._evt: ExtronLink | None = None
         self._lock = asyncio.Lock()
         self._strikes: dict[str, int] = {}
+        self._suspects: set[str] = set()  # silent reads from a refresh in which the unit answered nothing
+        self._heard = False  # whether the unit has answered anything in this refresh
         self.quarantined: set[str] = set()
         self._single = False  # one stream only (a serial unit): announcements share it with the answers
         self._inbox: asyncio.Queue[str] | None = None
@@ -718,6 +726,24 @@ class ExtronClient:
 
     # -- requests ------------------------------------------------------------------
 
+    def _silent(self, wire: str) -> None:
+        """Note a command that got no reply.
+
+        It only counts against the command when the unit answered something else in the same
+        refresh: a unit that is switched off answers nothing, and must stay unavailable rather
+        than become "available" with every reading left out.
+        """
+        if self._heard:
+            self._strikes[wire] = self._strikes.get(wire, 0) + 1
+        else:
+            self._suspects.add(wire)
+
+    def _answered(self, wire: str) -> None:
+        self._heard = True
+        self._strikes.pop(wire, None)
+        self._suspects.discard(wire)
+        self.quarantined.discard(wire)
+
     def _skip(self, wire: str, skip_with: str | None) -> bool:
         """Whether a read that has gone unanswered repeatedly is left out (answered with ``skip_with``)."""
         if skip_with is None or self._strikes.get(wire, 0) < QUARANTINE_AFTER:
@@ -732,6 +758,25 @@ class ExtronClient:
         return True
 
     async def _request_many(
+        self,
+        wires: list[str],
+        settle: frozenset[str] = frozenset(),
+        skip_with: str | None = None,
+    ) -> list[str]:
+        """As ``_send_many``, with the readings that went silent while the unit answered nothing else last.
+
+        That way one deaf reading cannot hide the evidence that the unit is alive.
+        """
+        if skip_with is None or not self._suspects.intersection(wires):
+            return await self._send_many(wires, settle, skip_with)
+        order = sorted(range(len(wires)), key=lambda i: wires[i] in self._suspects)
+        replies = await self._send_many([wires[i] for i in order], settle, skip_with)
+        lines = [""] * len(wires)
+        for place, line in zip(order, replies, strict=True):
+            lines[place] = line
+        return lines
+
+    async def _send_many(
         self,
         wires: list[str],
         settle: frozenset[str] = frozenset(),
@@ -766,12 +811,12 @@ class ExtronClient:
                     self._spawn(self._close_links())
                     raise
                 if line is None:
-                    self._strikes[wire] = self._strikes.get(wire, 0) + 1
+                    self._silent(wire)
                     self._record_error("No reply from the unit")
                     # A late reply would put every later answer out of step: start again.
                     self._spawn(self._close_links())
                     raise ExtronTimeoutError("No reply from the unit")
-                self._strikes.pop(wire, None)
+                self._answered(wire)
                 lines.append(line)
                 if wire in settle:
                     # This reply is followed by a blank line: swallow it so it is not
@@ -810,11 +855,11 @@ class ExtronClient:
                     while not inbox.empty():
                         self._dispatch(inbox.get_nowait())
                 if line is None:
-                    self._strikes[wire] = self._strikes.get(wire, 0) + 1
+                    self._silent(wire)
                     self._record_error("No reply from the unit")
                     self._spawn(self._close_links())
                     raise ExtronTimeoutError("No reply from the unit")
-                self._strikes.pop(wire, None)
+                self._answered(wire)
                 lines.append(line)
         self.last_reply = datetime.now(UTC)
         return lines
@@ -1115,6 +1160,7 @@ class ExtronClient:
 
     async def _refresh_core(self) -> None:
         """Read ties, mutes, volumes, levels, the lock and the groups."""
+        self._heard = False
         kinds = (1, 2) if self.audio_present else (1,)
         wires = []
         for kind in kinds:
@@ -1362,6 +1408,7 @@ class ExtronClient:
     async def _session(self) -> None:
         links: list[ExtronLink] = []
         reader: asyncio.Task | None = None
+        self._heard = False  # a new connection has proved nothing yet
         try:
             cmd, evt, reader = await self._open_links()
             links = [link for link in (cmd, evt) if link is not None]

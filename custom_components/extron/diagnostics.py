@@ -37,6 +37,33 @@ async def async_get_config_entry_diagnostics(
 ) -> dict[str, Any]:
     """Return what is useful for fault-finding."""
     client = entry.runtime_data.client
+    if is_scaler(entry) and hasattr(client, "diagnostic_state"):
+        return {
+            "entry": async_redact_data(
+                {
+                    "title": entry.title,
+                    "unique_id": entry.unique_id,
+                    "data": dict(entry.data),
+                    "options": dict(entry.options),
+                },
+                TO_REDACT,
+            ),
+            "model": entry.runtime_data.model_name,
+            "banner": dict(client.banner),
+            "state": {
+                "available": client.available,
+                "read_only": client.read_only,
+                **client.diagnostic_state(),
+                "last_reply": client.last_reply.isoformat() if client.last_reply else None,
+                "last_error": client.last_error,
+                "last_error_time": client.last_error_time.isoformat()
+                if client.last_error_time
+                else None,
+                "unexpected_replies": {
+                    repr(wire): reply for wire, reply in client.unparsed.items()
+                },
+            },
+        }
     if is_scaler(entry):
         return {
             "entry": async_redact_data(

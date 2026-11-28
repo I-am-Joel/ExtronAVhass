@@ -43,6 +43,7 @@ from .const import (
     CONF_UNIT_NAME,
     DEFAULT_PORT,
     DOMAIN,
+    KIND_DSC301,
     KIND_IN1508,
     MAX_REFRESH,
     MIN_REFRESH,
@@ -64,7 +65,7 @@ CONF_NAME = "name"
 def _model_name(info: Mapping[str, Any]) -> str:
     product = info.get("product", "Matrix switcher")
     part = info.get("part_number")
-    if info.get("kind") == KIND_IN1508:
+    if info.get("kind") in (KIND_IN1508, KIND_DSC301):
         return f"{product}" + (f" ({part})" if part else "")
     return f"{product} {info['inputs']}x{info['outputs']}" + (
         f" ({part})" if part else ""
@@ -109,7 +110,7 @@ class ExtronConfigFlow(ConfigFlow, domain=DOMAIN):
         if with_name:
             fields[
                 vol.Required(
-                    CONF_NAME, default=defaults.get(CONF_NAME, "Extron Matrix")
+                    CONF_NAME, default=defaults.get(CONF_NAME, "Extron AV")
                 )
             ] = TextSelector()
         fields[
@@ -158,7 +159,7 @@ class ExtronConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
-                    title=user_input[CONF_NAME].strip() or "Extron Matrix",
+                    title=user_input[CONF_NAME].strip() or "Extron AV",
                     data=self._entry_data(user_input, info),
                 )
         return self.async_show_form(

@@ -14,6 +14,7 @@ CONF_KIND = "kind"
 CONF_AUDIO = "audio"
 
 KIND_IN1508 = "in1508"
+KIND_DSC301 = "dsc301"
 
 CONF_INPUT_NAMES = "input_names"
 CONF_AUDIO_INPUT_NAMES = "audio_input_names"

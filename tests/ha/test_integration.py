@@ -251,7 +251,7 @@ async def test_preset_buttons_and_confirmation(hass: HomeAssistant) -> None:
     assert sim.presets[5]["video"][1] == 2
     assert hass.states.get(save).attributes["armed"] is True
     notes = persistent_notification._async_get_or_create_notifications(hass)
-    assert any("again within" in n["message"] for n in notes.values())
+    assert any("Double press needed" in n["message"] for n in notes.values())
     # ... and it times out
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=11))
     await hass.async_block_till_done()

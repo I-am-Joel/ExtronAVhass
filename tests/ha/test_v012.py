@@ -117,8 +117,8 @@ async def test_resets_press_twice_and_reread(hass: HomeAssistant) -> None:
     await finish(hass, entry, sim)
 
 
-async def test_resets_are_off_by_default(hass: HomeAssistant) -> None:
-    """The reset buttons only appear with Show advanced controls."""
+async def test_resets_are_on_by_default(hass: HomeAssistant) -> None:
+    """From 0.2.2 all three reset buttons are on, each named with its double press."""
     sim = Sim()
     entry = await setup(hass, sim)
     from homeassistant.helpers import entity_registry as er
@@ -126,7 +126,15 @@ async def test_resets_are_off_by_default(hass: HomeAssistant) -> None:
     item = er.async_get(hass).async_get_entity_id(
         "button", "extron", f"{entry.entry_id}_reset_output_volumes"
     )
-    assert er.async_get(hass).async_get(item).disabled_by is not None
+    registry = er.async_get(hass)
+    assert registry.async_get(item).disabled_by is None
+    for key, name in (
+        ("reset_mutes", "Reset all mutes (double press)"),
+        ("reset_input_levels", "Reset all input levels (double press)"),
+        ("reset_output_volumes", "Reset all output volumes (double press)"),
+    ):
+        state = state_of(hass, entry, "button", key)
+        assert state.attributes["friendly_name"].endswith(name)
     await finish(hass, entry, sim)
 
 

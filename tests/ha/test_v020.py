@@ -1,10 +1,11 @@
 """0.2.0 features: unit clock sensor, six or twelve status values, serial units, video-only units,
-the time zone in a form every unit answers, the IN1508, and noticing changes made elsewhere."""
+the time zone in a form every unit answers, the IN1508, and noticing changes made elsewhere.
+"""
 
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import datetime
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -138,15 +139,16 @@ async def test_video_only_unit_has_no_audio_entities(hass: HomeAssistant) -> Non
     await finish(hass, entry, sim)
 
 
-async def test_unit_clock_is_a_timestamp(hass: HomeAssistant) -> None:
-    """The clock sensor is a date-time, read as Home Assistant's local time."""
+async def test_unit_clock_is_readable_text(hass: HomeAssistant) -> None:
+    """The clock sensor shows the date and time as text (a date-time sensor reads "1 minute ago")."""
     sim = Sim()
     sim.clock = "Thu, 19 Nov 2026 16:23:07"
     entry = await setup(hass, sim)
     state = state_of(hass, entry, "sensor", "diag_clock")
-    assert state.attributes["device_class"] == "timestamp"
+    assert "device_class" not in state.attributes
+    assert state.state == "2026-11-19 16:23:07"
     expected = datetime(2026, 11, 19, 16, 23, 7, tzinfo=dt_util.get_default_time_zone())
-    assert dt_util.parse_datetime(state.state) == expected.astimezone(UTC)
+    assert dt_util.parse_datetime(state.attributes["date_time"]) == expected
     await finish(hass, entry, sim)
 
 
@@ -180,7 +182,7 @@ async def test_daylight_saving_change_sets_the_clock(hass: HomeAssistant) -> Non
 
 
 async def test_reset_all_mutes_is_on_by_default(hass: HomeAssistant) -> None:
-    """Reset all mutes is available without the advanced option; the other resets are not."""
+    """All three resets are available without the advanced option."""
     sim = Sim()
     entry = await setup(hass, sim)
     registry = er.async_get(hass)
@@ -189,7 +191,7 @@ async def test_reset_all_mutes_is_on_by_default(hass: HomeAssistant) -> None:
     levels = registry.async_get_entity_id(
         "button", DOMAIN, f"{entry.entry_id}_reset_input_levels"
     )
-    assert registry.async_get(levels).disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert registry.async_get(levels).disabled_by is None
     await finish(hass, entry, sim)
 
 
@@ -220,6 +222,13 @@ async def test_reset_all_mutes_is_switched_on_for_an_existing_install(
         config_entry=entry,
         disabled_by=er.RegistryEntryDisabler.INTEGRATION,
     )
+    volumes = registry.async_get_or_create(
+        "button",
+        DOMAIN,
+        f"{entry.entry_id}_reset_output_volumes",
+        config_entry=entry,
+        disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+    )
     kept = registry.async_get_or_create(
         "button",
         DOMAIN,
@@ -230,6 +239,7 @@ async def test_reset_all_mutes_is_switched_on_for_an_existing_install(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert registry.async_get(entity_id(hass, entry, "button", "reset_mutes")).disabled_by is None
+    assert registry.async_get(volumes.entity_id).disabled_by is None  # on by default since 0.2.2
     assert registry.async_get(kept.entity_id).disabled_by is er.RegistryEntryDisabler.USER
     await finish(hass, entry, sim)
 

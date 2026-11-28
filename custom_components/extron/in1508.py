@@ -21,7 +21,7 @@ import asyncio
 import contextlib
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -211,6 +211,10 @@ async def async_describe_in1508(link: ExtronLink) -> dict[str, Any] | None:
 class Extron1508Client:
     """Keeps an IN1508's state up to date and carries out changes."""
 
+    _error_class: type[ExtronCommandError] = Extron1508CommandError
+    _announce = _ANNOUNCE
+    PRODUCT = "IN1508"
+
     def __init__(
         self,
         host: str,
@@ -224,6 +228,8 @@ class Extron1508Client:
         """Initialise (nothing connects until async_start)."""
         self._request_timeout = request_timeout
         self._strikes: dict[str, int] = {}
+        self._suspects: set[str] = set()  # silent reads from a refresh in which the unit answered nothing
+        self._heard = False  # whether the unit has answered anything in this refresh
         self.unparsed: dict[str, str] = {}  # the last unexpected reply to each command
         self._host = host
         self._port = port
@@ -348,7 +354,13 @@ class Extron1508Client:
                 try:
                     line = await asyncio.wait_for(future, timeout or self._request_timeout)
                 except TimeoutError:
-                    self._strikes[wire] = self._strikes.get(wire, 0) + 1
+                    # Silence only counts against a read when the unit answered something else in
+                    # the same refresh: a unit that is switched off answers nothing and must stay
+                    # unavailable, not become "available" with every read left out.
+                    if self._heard:
+                        self._strikes[wire] = self._strikes.get(wire, 0) + 1
+                    else:
+                        self._suspects.add(wire)
                     self._record_error("No reply from the unit")
                     # A late reply would put every later answer out of step: start again.
                     self._spawn(self._drop_link())
@@ -359,12 +371,14 @@ class Extron1508Client:
             finally:
                 self._waiter = None
         self.last_reply = datetime.now(UTC)
+        self._heard = True
         self._strikes.pop(wire, None)
+        self._suspects.discard(wire)
         if not pattern.match(line):
             self._note_unparsed(wire, line)
         code = error_code(line)
         if code is not None:
-            error = Extron1508CommandError(code)
+            error = self._error_class(code)
             self._record_error(str(error))
             raise error
         return line
@@ -385,11 +399,11 @@ class Extron1508Client:
         if (
             waiter is not None
             and not waiter[1].done()
-            and (waiter[0].match(line) or not _ANNOUNCE.match(line))
+            and (waiter[0].match(line) or not self._announce.match(line))
         ):
             waiter[1].set_result(line)
             return
-        if _ANNOUNCE.match(line):
+        if self._announce.match(line):
             self._settle()
 
     def _note_unparsed(self, wire: str, line: str) -> None:
@@ -540,7 +554,12 @@ class Extron1508Client:
         return int(match.group(1)) if match else None
 
     async def _read_state(self) -> None:
-        """Read the output side and the selected input's picture controls."""
+        """Read the output side and the selected input's picture controls.
+
+        Reads that went silent while the unit answered nothing else come last, so one deaf
+        read cannot hide the evidence that the unit is alive.
+        """
+        self._heard = False
         if not self._quarantined("I"):
             try:
                 line = await self._request("I", STATUS_SHAPE)
@@ -550,33 +569,50 @@ class Extron1508Client:
                 status = parse_in_status(line)
                 if status is not None:
                     self.input, self.pip_input, self.standard = status
-        value = await self._read_number("B", _RE_NUMBER["mute_video"])
-        self.video_mute = None if value is None else bool(value)
-        value = await self._read_number("Z", _RE_NUMBER["mute_audio"])
-        self.audio_mute = None if value is None else bool(value)
-        value = await self._read_number("F", _RE_NUMBER["freeze"])
-        self.freeze = None if value is None else bool(value)
-        self.volume = await self._read_number("V", _RE_NUMBER["volume"])
-        value = await self._read_number("5#", _RE_NUMBER["pip"])
-        self.pip = None if value is None else bool(value)
-        self.pip_size = await self._read_number("4#", _RE_NUMBER["pip_size"])
-        if not self._quarantined("="):
+        picture = self._picture(self.input) if self.input is not None else None
+        steps: list[tuple[str, Callable[[], Awaitable[None]]]] = []
+
+        def number_step(wire: str, pattern: re.Pattern[str], store: Callable[[int | None], None]) -> None:
+            async def step() -> None:
+                store(await self._read_number(wire, pattern))
+
+            steps.append((wire, step))
+
+        def flag(attribute: str) -> Callable[[int | None], None]:
+            return lambda value: setattr(self, attribute, None if value is None else bool(value))
+
+        number_step("B", _RE_NUMBER["mute_video"], flag("video_mute"))
+        number_step("Z", _RE_NUMBER["mute_audio"], flag("audio_mute"))
+        number_step("F", _RE_NUMBER["freeze"], flag("freeze"))
+        number_step("V", _RE_NUMBER["volume"], lambda v: setattr(self, "volume", v))
+        number_step("5#", _RE_NUMBER["pip"], flag("pip"))
+        number_step("4#", _RE_NUMBER["pip_size"], lambda v: setattr(self, "pip_size", v))
+
+        async def read_rate() -> None:
+            if self._quarantined("="):
+                return
             try:
                 line = await self._request("=", r"Rte\d+\*\d+")
             except Extron1508CommandError:
-                pass
-            else:
-                match = _RE_RATE.match(line)
-                if match:
-                    self.resolution, self.rate = int(match.group(1)), int(match.group(2))
-        picture = self._picture(self.input) if self.input is not None else None
+                return
+            match = _RE_RATE.match(line)
+            if match:
+                self.resolution, self.rate = int(match.group(1)), int(match.group(2))
+
+        steps.append(("=", read_rate))
         if picture is not None:
+            values = picture.values
             for key, (reader, _setter, tag, _low, _high) in PICTURE.items():
-                picture.values[key] = await self._read_number(
-                    reader, re.compile(rf"^{tag}(\d+)$")
+                number_step(
+                    reader,
+                    re.compile(rf"^{tag}(\d+)$"),
+                    lambda v, key=key: values.__setitem__(key, v),
                 )
-            picture.values["gain"] = await self._read_number("G", _RE_GAIN)
-            picture.values["aspect"] = await self._read_number("9#", _RE_ASPECT)
+            number_step("G", _RE_GAIN, lambda v: values.__setitem__("gain", v))
+            number_step("9#", _RE_ASPECT, lambda v: values.__setitem__("aspect", v))
+        steps.sort(key=lambda item: item[0] in self._suspects)
+        for _wire, step in steps:
+            await step()
         self._notify()
 
     # -- background task -------------------------------------------------------------------------
@@ -596,6 +632,7 @@ class Extron1508Client:
     async def _session(self) -> None:
         link = ExtronLink(self._host, self._port)
         reader: asyncio.Task | None = None
+        self._heard = False  # a new connection has proved nothing yet
         try:
             await link.open()
             self._link = link
@@ -610,7 +647,7 @@ class Extron1508Client:
             reader = asyncio.create_task(listen())
             for wire, key in (("N", "part_number"), ("Q", "firmware")):
                 self.banner[key] = (await self._request(wire, r"[\d.\-]+")).strip()
-            self.banner["product"] = "IN1508"
+            self.banner["product"] = self.PRODUCT
             await self._read_state()
             self._ready.set()
             self._set_available(True)

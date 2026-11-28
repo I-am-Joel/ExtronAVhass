@@ -26,6 +26,7 @@ from homeassistant.util import dt as dt_util
 from .const import DST_OPTIONS, SOURCE_NONE
 from .entity import ExtronConfigEntry, ExtronEntity, is_scaler
 from .protocol import parse_clock
+from .dsc_entities import is_dsc301, setup_dsc_sensors
 from .scaler_entities import setup_scaler_sensors
 
 STATE_SAVED = "saved"
@@ -38,6 +39,9 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up one sensor per preset the unit has."""
+    if is_dsc301(entry):
+        await setup_dsc_sensors(entry, async_add_entities)
+        return
     if is_scaler(entry):
         await setup_scaler_sensors(entry, async_add_entities)
         return
@@ -65,9 +69,14 @@ def _fahrenheit_to_celsius(value: float) -> float:
     return round((float(value) - 32) * 5 / 9, 1)
 
 
-def _clock_to_timestamp(value: Any) -> Any:
-    """The unit shows a local time; take it as Home Assistant's local time (what Sync clock writes)."""
-    return parse_clock(str(value), dt_util.get_default_time_zone())
+def _clock_to_text(value: Any) -> Any:
+    """Show the unit's clock as readable text, ``2026-11-28 21:08:10``.
+
+    A date-time sensor would show "1 minute ago" on a card, so this is plain text; the full
+    date-time (the unit shows local time, as Sync clock writes it) is an attribute.
+    """
+    when = parse_clock(str(value), dt_util.get_default_time_zone())
+    return when.strftime("%Y-%m-%d %H:%M:%S") if when else None
 
 
 def _on_off(value: Any) -> str:
@@ -164,9 +173,8 @@ DESCRIPTIONS: tuple[ExtronSensorDescription, ...] = (
         source="info",
         name="Unit clock",
         icon="mdi:clock-outline",
-        device_class=SensorDeviceClass.TIMESTAMP,
         entity_category=EntityCategory.DIAGNOSTIC,
-        convert=_clock_to_timestamp,
+        convert=_clock_to_text,
     ),
     _text("info", "gmt_offset", "Time zone offset", "mdi:earth"),
     _text(
@@ -244,6 +252,15 @@ class ExtronDiagnosticSensor(ExtronEntity, SensorEntity):
         if value is None:
             return None
         return description.convert(value) if description.convert else value
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """The clock also gives its full date and time as an attribute."""
+        if self.entity_description.key != "clock":
+            return {}
+        value = self._client.info.get("clock")
+        when = parse_clock(str(value), dt_util.get_default_time_zone()) if value else None
+        return {"date_time": when.isoformat() if when else None}
 
 
 class ExtronRoutingSummary(ExtronEntity, SensorEntity):

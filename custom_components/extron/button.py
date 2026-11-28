@@ -16,7 +16,8 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
 from .const import CONFIRM_SECONDS, DOMAIN
-from .entity import ExtronConfigEntry, ExtronEntity
+from .dsc_entities import is_dsc301, setup_dsc_buttons
+from .entity import ExtronConfigEntry, ExtronEntity, is_scaler
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -27,6 +28,11 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the preset buttons."""
+    if is_dsc301(entry):
+        await setup_dsc_buttons(entry, async_add_entities)
+        return
+    if is_scaler(entry):
+        return  # the IN1508 has no presets
     client = entry.runtime_data.client
     entities: list[ButtonEntity] = []
     entities.append(ExtronSyncClockButton(entry))
@@ -34,7 +40,7 @@ async def async_setup_entry(
         ExtronResetButton(
             entry,
             "reset_mutes",
-            "Reset all mutes",
+            "Reset all mutes (double press)",
             "mdi:volume-off",
             "unmute the video and audio of every output"
             if client.audio_present
@@ -58,18 +64,20 @@ def _audio_reset_buttons(entry: ExtronConfigEntry, client: Any) -> list[ButtonEn
         ExtronResetButton(
             entry,
             "reset_input_levels",
-            "Reset all input levels",
+            "Reset all input levels (double press)",
             "mdi:tune-vertical",
             "set every audio input level back to 0 dB",
             client.async_reset_input_levels,
+            enabled_by_default=True,
         ),
         ExtronResetButton(
             entry,
             "reset_output_volumes",
-            "Reset all output volumes",
+            "Reset all output volumes (double press)",
             "mdi:volume-high",
             "set the volume of every output to 64 (the top of the unit's scale, full volume), which could be suddenly loud",
             client.async_reset_output_volumes,
+            enabled_by_default=True,
         ),
     ]
 
@@ -149,8 +157,8 @@ class _ConfirmButton(ExtronEntity, ButtonEntity):
             label = f" ({info.name})" if info.name else ""
             persistent_notification.async_create(
                 self.hass,
-                f"Preset {self._preset}{label} on {self._entry.title} is saved. "
-                f"Press {self._attr_name!r} again within {CONFIRM_SECONDS} seconds to {self._verb} it.",
+                f"Double press needed: preset {self._preset}{label} on {self._entry.title} is saved. "
+                f"Press {self._attr_name!r} a second time within {CONFIRM_SECONDS} seconds to {self._verb} it.",
                 title="Extron: confirm",
                 notification_id=self._notification_id,
             )
@@ -173,7 +181,7 @@ class ExtronSaveButton(_ConfirmButton):
     def __init__(self, entry: ExtronConfigEntry, preset: int) -> None:
         """Initialise."""
         super().__init__(entry, preset, "save")
-        self._attr_name = f"Save preset {preset}"
+        self._attr_name = f"Save preset {preset} (double press if saved)"
 
     def _action(self) -> Awaitable[None]:
         return self._client.async_save_preset(self._preset)
@@ -189,7 +197,7 @@ class ExtronClearButton(_ConfirmButton):
     def __init__(self, entry: ExtronConfigEntry, preset: int) -> None:
         """Initialise."""
         super().__init__(entry, preset, "clear")
-        self._attr_name = f"Clear preset {preset}"
+        self._attr_name = f"Clear preset {preset} (double press if saved)"
 
     def _action(self) -> Awaitable[None]:
         return self._client.async_clear_preset(self._preset)
@@ -253,8 +261,8 @@ class ExtronResetButton(ExtronEntity, ButtonEntity):
             self._cancel = async_call_later(self.hass, CONFIRM_SECONDS, self._disarm)
             persistent_notification.async_create(
                 self.hass,
-                f"Press {self._attr_name!r} on {self._entry.title} again within "
-                f"{CONFIRM_SECONDS} seconds to {self._effect}.",
+                f"Double press needed: press {self._attr_name!r} on {self._entry.title} a second "
+                f"time within {CONFIRM_SECONDS} seconds to {self._effect}.",
                 title="Extron: confirm",
                 notification_id=self._notification_id,
             )

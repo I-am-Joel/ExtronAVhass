@@ -1,4 +1,4 @@
-"""The Extron matrix switcher integration."""
+"""The Extron AV integration (matrix switchers and scalers)."""
 
 from __future__ import annotations
 
@@ -35,11 +35,13 @@ from .const import (
     DEFAULT_PORT,
     DEFAULT_REFRESH,
     DOMAIN,
+    KIND_DSC301,
     KIND_IN1508,
     MAX_REFRESH,
     MIN_REFRESH,
 )
 from .entity import ExtronConfigEntry, ExtronData, ScalerData, is_scaler
+from .dsc301 import Extron301Client
 from .in1508 import Extron1508Client
 from .protocol import ExtronClient
 
@@ -58,9 +60,11 @@ PLATFORMS = [
 ]
 
 
-# The IN1508 has no ties, presets, names or groups, so it uses fewer platforms.
+# The IN1508 and the DSC 301 HD have no ties, names or groups, so they use other platforms
+# (the IN1508 has no buttons, so the button platform leaves it alone).
 SCALER_PLATFORMS = [
     Platform.BINARY_SENSOR,
+    Platform.BUTTON,
     Platform.NUMBER,
     Platform.SELECT,
     Platform.SENSOR,
@@ -110,7 +114,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: ExtronConfigEntry) -> bool:
     """Set up a unit from a config entry."""
     data = entry.data
-    if data.get(CONF_KIND) == KIND_IN1508:
+    if data.get(CONF_KIND) in (KIND_IN1508, KIND_DSC301):
         return await _setup_scaler(hass, entry)
     inputs, outputs = int(data[CONF_INPUTS]), int(data[CONF_OUTPUTS])
     client = ExtronClient(
@@ -152,7 +156,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ExtronConfigEntry) -> bo
     out_audio = effective_names(
         options.get(CONF_AUDIO_OUTPUT_NAMES), [f"{n} Audio" for n in out_base]
     )
-    _enable_reset_mutes(hass, entry)
+    _enable_default_resets(hass, entry)
     entry.runtime_data = ExtronData(
         client=client,
         model_name=data.get(CONF_MODEL_NAME) or f"Matrix {inputs}x{outputs}",
@@ -173,9 +177,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ExtronConfigEntry) -> bo
 
 
 async def _setup_scaler(hass: HomeAssistant, entry: ExtronConfigEntry) -> bool:
-    """Set up an IN1508 scaling switcher."""
+    """Set up an IN1508 scaling switcher or a DSC 301 HD scaler."""
     data = entry.data
-    client = Extron1508Client(
+    dsc = data.get(CONF_KIND) == KIND_DSC301
+    client_class = Extron301Client if dsc else Extron1508Client
+    client = client_class(
         data[CONF_HOST],
         int(data.get(CONF_PORT, DEFAULT_PORT)),
         read_only=bool(data.get(CONF_READ_ONLY, False)),
@@ -188,7 +194,7 @@ async def _setup_scaler(hass: HomeAssistant, entry: ExtronConfigEntry) -> bool:
         raise ConfigEntryNotReady(f"Extron unit at {data[CONF_HOST]} is {problem}")
     entry.runtime_data = ScalerData(
         client=client,
-        model_name=data.get(CONF_MODEL_NAME) or "IN1508",
+        model_name=data.get(CONF_MODEL_NAME) or ("DSC 301 HD" if dsc else "IN1508"),
         unit_name=data.get(CONF_UNIT_NAME, ""),
         read_only=client.read_only,
         applied_options=_without_refresh(entry.options),
@@ -203,18 +209,18 @@ def _without_refresh(options: Mapping[str, Any]) -> dict[str, Any]:
 
 
 @callback
-def _enable_reset_mutes(hass: HomeAssistant, entry: ExtronConfigEntry) -> None:
-    """From 0.2.0 "Reset all mutes" is on by default: switch it on where the integration had left it off.
+def _enable_default_resets(hass: HomeAssistant, entry: ExtronConfigEntry) -> None:
+    """The three reset buttons are on by default: switch on any the integration had left off.
 
-    A button the user turned off themselves is left alone.
+    "Reset all mutes" has been on since 0.2.0; "Reset all input levels" and "Reset all output
+    volumes" since 0.2.2. A button the user turned off themselves is left alone.
     """
     registry = er.async_get(hass)
-    entity_id = registry.async_get_entity_id(
-        "button", DOMAIN, f"{entry.entry_id}_reset_mutes"
-    )
-    item = registry.async_get(entity_id) if entity_id else None
-    if item is not None and item.disabled_by is er.RegistryEntryDisabler.INTEGRATION:
-        registry.async_update_entity(item.entity_id, disabled_by=None)
+    for key in ("reset_mutes", "reset_input_levels", "reset_output_volumes"):
+        entity_id = registry.async_get_entity_id("button", DOMAIN, f"{entry.entry_id}_{key}")
+        item = registry.async_get(entity_id) if entity_id else None
+        if item is not None and item.disabled_by is er.RegistryEntryDisabler.INTEGRATION:
+            registry.async_update_entity(item.entity_id, disabled_by=None)
 
 
 # Entities that are off by default: the group selects and the save and clear preset buttons.
