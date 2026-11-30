@@ -1,6 +1,6 @@
 # Extron Matrix Switcher for Home Assistant
 
-Control and monitor an Extron AV devices including CrossPoint / MAV Plus matrix switchers and presentation scalers from Home Assistant, with two-way status:
+Control and monitor Extron AV devices including CrossPoint / MAV Plus matrix switchers and presentation scalers from Home Assistant, with two-way status:
 changes made in the integration or on a device's front panel, its web page or another controller,
 are synchronised in real time.
 
