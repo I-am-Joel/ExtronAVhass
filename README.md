@@ -4,10 +4,10 @@ Control and monitor Extron AV devices including CrossPoint / MAV Plus matrix swi
 changes made in the integration or on a device's front panel, its web page or another controller,
 are synchronised in real time.
 
-> **Status:** 0.2.0. Written from live probes and real-world tests of three units: an **Extron MAV
+> **Status:** 0.2.0. Written from live probes and real-world tests of four units: an **Extron MAV
 > Plus 2424 AV** (firmware 2.03, Ethernet), an **Extron MAV Plus 1616**
-> (firmware 1.06, serial port through an Ethernet to serial bridge) and an
-> **Extron IN1508** (firmware 2.25, serial through a bridge). Other CrossPoint and MAV sizes use the same instruction set and
+> (firmware 1.06, serial port through an Ethernet to serial bridge) an
+> **Extron IN1508** (firmware 2.25, serial through a bridge) and an **Extron DSC 301 HD** scaler. Other devices of the same type use the same instruction sets and
 > are expected to work, but have not been tried.
 
 ## What you get
@@ -68,7 +68,7 @@ The integration will then work out what you've connected, eg a matrix switcher o
   entities or automations ask. Controls still show the unit's state; trying to
   use one gives a clear error.
 * With full access the integration can change anything the front
-  panel can, including presets and the lock. Excluded from this are factory reset, password control and some reset functions.
+  panel can, including presets and panel lock. To prevent accidental erasure, factory reset, password control and some reset functions are excluded.
 
 ## Route action
 
@@ -180,6 +180,6 @@ From testing:
 
 The code was written with Claude.
 
-This integration was not written by, or with the endorsement or support of, Extron but meets the need to extend the life of models that are no longer supported by the manufacturer and might otherwise go to landfill.
+This integration was not written by, or with the endorsement or support of, Extron but meets the need to extend the life of devices that are no longer supported by the manufacturer and might otherwise go to landfill.
 
 MIT (see the `LICENSE` file). Copyright (c) 2026 Joel Goodman.
