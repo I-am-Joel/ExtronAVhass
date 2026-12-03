@@ -6,7 +6,6 @@ import asyncio
 from datetime import timedelta
 
 import pytest
-from homeassistant.components import persistent_notification
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -75,6 +74,12 @@ async def finish(hass: HomeAssistant, entry, sim: Sim) -> None:
 async def call(hass: HomeAssistant, domain: str, service: str, **data) -> None:
     """Call a service and wait for it."""
     await hass.services.async_call(domain, service, data, blocking=True)
+
+
+async def press_to_arm(hass: HomeAssistant, button: str) -> None:
+    """A double-press button's first press shows the pop-up warning and arms it."""
+    with pytest.raises(HomeAssistantError, match=r"Press the button again within 10 seconds"):
+        await hass.services.async_call("button", "press", {"entity_id": button}, blocking=True)
 
 
 async def enable_hidden(hass: HomeAssistant, entry) -> None:
@@ -247,16 +252,14 @@ async def test_preset_buttons_and_confirmation(hass: HomeAssistant) -> None:
         entity_id=entity_id(hass, entry, "select", "out_1_link"),
         option="Input #09",
     )
-    await call(hass, "button", "press", entity_id=save)
+    await press_to_arm(hass, save)
     assert sim.presets[5]["video"][1] == 2
     assert hass.states.get(save).attributes["armed"] is True
-    notes = persistent_notification._async_get_or_create_notifications(hass)
-    assert any("Double press needed" in n["message"] for n in notes.values())
     # ... and it times out
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=11))
     await hass.async_block_till_done()
     assert hass.states.get(save).attributes["armed"] is False
-    await call(hass, "button", "press", entity_id=save)  # arms again
+    await press_to_arm(hass, save)  # arms again
     assert sim.presets[5]["video"][1] == 2
     await call(hass, "button", "press", entity_id=save)  # second press goes ahead
     assert sim.presets[5]["video"][1] == 9
@@ -274,7 +277,7 @@ async def test_preset_buttons_and_confirmation(hass: HomeAssistant) -> None:
     assert sim.video[1] == 9
 
     # clear also asks twice
-    await call(hass, "button", "press", entity_id=clear)
+    await press_to_arm(hass, clear)
     assert 5 in sim.presets
     await call(hass, "button", "press", entity_id=clear)
     assert 5 not in sim.presets
@@ -467,39 +470,47 @@ async def test_reconfigure(hass: HomeAssistant) -> None:
 
 
 async def test_options_flow_names(hass: HomeAssistant) -> None:
-    """Rename inputs and outputs; unchanged lines stay default."""
+    """Configure stays open: names are saved as you go and the unit reloads once, when Finish is chosen."""
     sim = Sim()
     entry = await setup(hass, sim)
     flow = await hass.config_entries.options.async_init(entry.entry_id)
-    assert flow["type"] is FlowResultType.FORM
+    assert flow["type"] is FlowResultType.MENU
+    assert flow["menu_options"] == ["names", "presets", "settings", "about", "finish"]
+    fid = flow["flow_id"]
     data = entry.runtime_data
+    page = await hass.config_entries.options.async_configure(fid, {"next_step_id": "names"})
+    assert page["type"] is FlowResultType.FORM and page["step_id"] == "names"
     fields = {
         "input_names": "\n".join(["Sky"] + data.in_video[1:]),
         "audio_input_names": "\n".join(data.in_audio),
         "output_names": "\n".join(["Lounge TV"] + data.out_video[1:]),
         "audio_output_names": "\n".join(data.out_audio),
-        "refresh_seconds": 120,
     }
-    bad = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {**fields, "input_names": "Sky\nSky"}
-    )
+    bad = await hass.config_entries.options.async_configure(fid, {**fields, "input_names": "Sky\nSky"})
     assert bad["errors"] == {"input_names": "wrong_count"}
     dup = await hass.config_entries.options.async_configure(
-        flow["flow_id"],
-        {**fields, "input_names": "\n".join(["Sky", "Sky"] + data.in_video[2:])},
+        fid, {**fields, "input_names": "\n".join(["Sky", "Sky"] + data.in_video[2:])}
     )
     assert dup["errors"] == {"input_names": "duplicate_names"}
-    done = await hass.config_entries.options.async_configure(flow["flow_id"], fields)
+    back = await hass.config_entries.options.async_configure(fid, fields)
+    assert back["type"] is FlowResultType.MENU  # still open
+    assert back["description_placeholders"]["result"] == "Names saved."
+    assert entry.options["input_names"][0] == "Sky" and entry.options["input_names"][1] == ""
+    assert entry.runtime_data is data  # saved, but not reloaded yet
+    settings = await hass.config_entries.options.async_configure(fid, {"next_step_id": "settings"})
+    assert settings["step_id"] == "settings"
+    back = await hass.config_entries.options.async_configure(
+        fid, {"refresh_seconds": 120, "show_advanced": False}
+    )
+    assert back["type"] is FlowResultType.MENU and entry.options["refresh_seconds"] == 120
+    about = await hass.config_entries.options.async_configure(fid, {"next_step_id": "about"})
+    assert "9600, 8 data bits" in about["description_placeholders"]["notes"]
+    await hass.config_entries.options.async_configure(fid, {})
+    done = await hass.config_entries.options.async_configure(fid, {"next_step_id": "finish"})
     assert done["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
-    assert (
-        entry.options["input_names"][0] == "Sky"
-        and entry.options["input_names"][1] == ""
-    )
-    assert entry.options["refresh_seconds"] == 120
-    assert (
-        state_of(hass, entry, "select", "out_1_video").attributes["options"][0] == "Sky"
-    )
+    entry = hass.config_entries.async_get_entry(entry.entry_id)
+    assert state_of(hass, entry, "select", "out_1_video").attributes["options"][0] == "Sky"
     assert (
         state_of(hass, entry, "select", "out_1_video").attributes["friendly_name"]
         == "Test Extron Lounge TV Input"

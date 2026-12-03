@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from homeassistant.components import persistent_notification
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -24,7 +23,7 @@ from custom_components.extron.protocol import ExtronClient, async_probe
 from .sim import Sim
 from .sim1508 import Sim1508
 from .simdsc import SimDsc
-from .test_integration import call, entity_id, state_of
+from .test_integration import call, entity_id, press_to_arm, state_of
 
 pytestmark = pytest.mark.allow_hosts(["127.0.0.1"])
 
@@ -297,11 +296,9 @@ async def test_dsc_user_presets(hass: HomeAssistant) -> None:
     assert "1*2," in sim.log and sim.presets[3][2] is not None
     assert state_of(hass, entry, "button", "dsc_preset_2_recall").state != "unavailable"
     before = list(sim.log)
-    await call(hass, "button", "press", entity_id=save1)  # saved: only arms
+    await press_to_arm(hass, save1)  # saved: only arms, with the pop-up warning
     assert sim.log == before or "1*1," not in sim.log[len(before) :]
     assert hass.states.get(save1).attributes["armed"] is True
-    notes = persistent_notification._async_get_or_create_notifications(hass)
-    assert any("Double press needed" in n["message"] for n in notes.values())
     await call(hass, "button", "press", entity_id=save1)
     assert "1*1," in sim.log and hass.states.get(save1).attributes["armed"] is False
     assert "(double press if saved)" in hass.states.get(save1).attributes["friendly_name"]
@@ -401,7 +398,7 @@ async def test_dsc_silent_unit_stays_unavailable() -> None:
 # -- a silent unit stays unavailable (the 0.2.1 flaw) ----------------------------------------------------
 
 
-class _everything_but(set):  # noqa: N801 - reads like a set literal
+class _everything_but(set):
     """A "set" of silenced commands that holds everything except the ones named."""
 
     def __init__(self, allowed: set[str]) -> None:

@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any
 
-from homeassistant.components import persistent_notification
 from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.components.button import ButtonEntity
 from homeassistant.components.number import NumberEntity, NumberMode
@@ -17,11 +15,10 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import EntityCategory, UnitOfFrequency, UnitOfTemperature
-from homeassistant.core import CALLBACK_TYPE, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.event import async_call_later
+from homeassistant.util import dt as dt_util
 
-from .const import CONFIRM_SECONDS, DOMAIN
 from .dsc301 import (
     ANALOGUE_AUDIO_TYPES,
     ASPECTS,
@@ -47,7 +44,7 @@ from .dsc301 import (
     TEST_PATTERNS,
     Extron301Client,
 )
-from .entity import ExtronConfigEntry, ExtronEntity
+from .entity import DoublePressButton, ExtronConfigEntry, ExtronEntity
 from .scaler_entities import ScalerBannerSensor
 
 # -- setup ---------------------------------------------------------------------------------
@@ -151,7 +148,7 @@ async def setup_dsc_buttons(
     entry: ExtronConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     """Recall and save the selected input's user presets, and the (untested) Auto-Image."""
-    entities: list[ButtonEntity] = []
+    entities: list[ButtonEntity] = [DscRefreshPresetsButton(entry)]
     for preset in range(1, PRESETS + 1):
         entities.append(DscRecallButton(entry, preset))
         entities.append(DscSaveButton(entry, preset))
@@ -179,6 +176,7 @@ async def setup_dsc_sensors(
         DscStatusSensor(entry, "input_lock_status", "Input lock status", "mdi:lock-clock", LOCK_STATUS),
         DscStatusSensor(entry, "saver_status", "Screen saver status", "mdi:monitor-shimmer", SAVER_STATUS),
     ]
+    entities.append(DscUserPresetsSensor(entry))
     for number in (2, 3):
         entities.append(DscEdidSensor(entry, number))
     banner = entry.runtime_data.client.banner
@@ -366,11 +364,15 @@ class DscRecallButton(ExtronEntity, ButtonEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Show the preset's name and the input it belongs to."""
-        info = self._client.presets.get(self._preset)
+        """The preset's name, the input it belongs to, and what the last scan found in it."""
+        client = self._client
+        info = client.presets.get(self._preset)
+        scanned = client.scan.inputs.get(client.selected_input or 0, {}).get(self._preset)
         return {
             "preset_name": info.name if info and info.saved else None,
-            "input": INPUT_NAMES.get(self._client.selected_input),
+            "input": INPUT_NAMES.get(client.selected_input),
+            "contents": scanned.values if scanned and scanned.saved else None,
+            "last_read": last_read_text(client),
         }
 
     async def async_press(self) -> None:
@@ -379,7 +381,7 @@ class DscRecallButton(ExtronEntity, ButtonEntity):
         await self._call(self._client.async_recall_preset(self._preset))
 
 
-class DscSaveButton(ExtronEntity, ButtonEntity):
+class DscSaveButton(DoublePressButton):
     """Save the selected input's settings into a user preset (a saved one is overwritten after a second press)."""
 
     _attr_icon = "mdi:content-save"
@@ -389,54 +391,52 @@ class DscSaveButton(ExtronEntity, ButtonEntity):
         """Initialise."""
         super().__init__(entry, f"dsc_preset_{preset}_save")
         self._preset = preset
-        self._armed = False
-        self._cancel: CALLBACK_TYPE | None = None
         self._attr_name = f"Save user preset {preset} (double press if saved)"
-        self._notification_id = f"{DOMAIN}_{entry.entry_id}_dsc_save_{preset}"
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Drop a pending confirmation timer when the entity goes away."""
-        if self._cancel is not None:
-            self._cancel()
-            self._cancel = None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Show whether the next press will go ahead."""
-        return {"armed": self._armed, "preset": self._preset}
+        return {"armed": self.armed, "preset": self._preset}
 
-    @callback
-    def _disarm(self, _now: datetime | None = None) -> None:
-        if self._cancel is not None:
-            self._cancel()
-            self._cancel = None
-        if self._armed:
-            self._armed = False
-            persistent_notification.async_dismiss(self.hass, self._notification_id)
-            self.async_write_ha_state()
+    def _needs_confirmation(self) -> bool:
+        info = self._client.presets.get(self._preset)
+        return bool(info and info.saved)
+
+    def _warning_text(self) -> str:
+        info = self._client.presets.get(self._preset)
+        name = f" ({info.name})" if info and info.name else ""
+        return (
+            f"User preset {self._preset}{name} on {self._entry.title} is saved: saving will "
+            "overwrite it with the selected input's current settings."
+        )
 
     async def async_press(self) -> None:
         """Save at once into an empty preset; into a saved one, arm first and save on the second press."""
-        self._ensure_writable()
-        info = self._client.presets.get(self._preset)
-        if info is None:
+        if self._client.presets.get(self._preset) is None:
             return
-        if info.saved and not self._armed:
-            self._armed = True
-            self._cancel = async_call_later(self.hass, CONFIRM_SECONDS, self._disarm)
-            persistent_notification.async_create(
-                self.hass,
-                f"Double press needed: user preset {self._preset} ({info.name}) on "
-                f"{self._entry.title} is saved. Press {self._attr_name!r} a second time "
-                f"within {CONFIRM_SECONDS} seconds to overwrite it with the selected input's "
-                "current settings.",
-                title="Extron: confirm",
-                notification_id=self._notification_id,
-            )
-            self.async_write_ha_state()
-            return
-        self._disarm()
+        await super().async_press()
+
+    async def _act(self) -> None:
         await self._call(self._client.async_save_preset(self._preset))
+
+
+class DscRefreshPresetsButton(ExtronEntity, ButtonEntity):
+    """Read every input's user presets into the "User presets" sensor (it recalls each one, then puts everything back)."""
+
+    _attr_name = "Refresh user presets"
+    _attr_icon = "mdi:refresh"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, entry: ExtronConfigEntry) -> None:
+        """Initialise."""
+        super().__init__(entry, "dsc_refresh_user_presets")
+
+    async def async_press(self) -> None:
+        """Run the scan in the background (it takes about a minute) and put the unit back afterwards."""
+        self._ensure_writable()
+        if self._client.scanning:
+            raise ServiceValidationError("The user presets are already being read")
+        self._client.start_user_preset_scan()
 
 
 class DscImageButton(ExtronEntity, ButtonEntity):
@@ -592,3 +592,57 @@ class DscSignal(ExtronEntity, BinarySensorEntity):
     def is_on(self) -> bool | None:
         """Return whether there is a signal."""
         return self._client.signals.get(self._number)
+
+
+def last_read_text(client: Extron301Client) -> str:
+    """"Last read 21:08 03/12/2026" (Home Assistant's local time), or "Not read yet"."""
+    when = client.scan.time
+    if when is None:
+        return "Not read yet"
+    return "Last read " + dt_util.as_local(when).strftime("%H:%M %d/%m/%Y")
+
+
+class DscUserPresetsSensor(ExtronEntity, SensorEntity):
+    """Every input's user presets as read by "Refresh user presets", with when they were read."""
+
+    _attr_name = "User presets"
+    _attr_icon = "mdi:content-save-cog"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _unrecorded_attributes = frozenset({"inputs", "last_read_time"})
+
+    def __init__(self, entry: ExtronConfigEntry) -> None:
+        """Initialise."""
+        super().__init__(entry, "dsc_user_presets")
+
+    @property
+    def available(self) -> bool:
+        """Always readable while the unit answers (it keeps what the last scan found)."""
+        return self._client.available
+
+    @property
+    def native_value(self) -> str:
+        """"Last read HH:MM DD/MM/YYYY", "Reading..." or "Not read yet"."""
+        return "Reading..." if self._client.scanning else last_read_text(self._client)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Each input's presets: name, whether assigned, and the values read (none without a signal)."""
+        scan = self._client.scan
+        inputs: dict[str, Any] = {}
+        for number, presets in scan.inputs.items():
+            inputs[str(number)] = {
+                "name": INPUT_NAMES.get(number),
+                "presets": {
+                    str(preset): {
+                        "name": item.name or None,
+                        "assigned": item.saved,
+                        "values": item.values,
+                        "note": item.note or None,
+                    }
+                    for preset, item in presets.items()
+                },
+            }
+        return {
+            "last_read_time": scan.time.isoformat() if scan.time else None,
+            "inputs": inputs,
+        }

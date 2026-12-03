@@ -8,8 +8,8 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .entity import ExtronConfigEntry, ExtronEntity, is_scaler
 from .dsc_entities import is_dsc301, setup_dsc_switches
+from .entity import ExtronConfigEntry, ExtronEntity, is_scaler
 from .scaler_entities import setup_scaler_switches
 
 

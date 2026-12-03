@@ -33,6 +33,7 @@ from .protocol import (
     ExtronLink,
     ExtronReadOnlyError,
     ExtronTimeoutError,
+    describe_wire,
     error_code,
 )
 
@@ -410,7 +411,14 @@ class Extron1508Client:
         """Remember a reply that was not the expected shape, and say so once."""
         if self.unparsed.get(wire) != line:
             _LOGGER.warning(
-                "Unexpected reply %r to command %r: reading it as far as possible", line, wire
+                "Unit %s:%s gave an unexpected reply %r to %s (command %r). It is being read as far as "
+                "possible. If this is not the kind of unit this entry was set up for, remove the entry "
+                "and add the unit again.",
+                self._host,
+                self._port,
+                line,
+                describe_wire(wire),
+                wire,
             )
         self.unparsed[wire] = line
 
@@ -420,7 +428,10 @@ class Extron1508Client:
             return False
         if wire not in self.unparsed:
             _LOGGER.warning(
-                "Command %r got no reply %d times in a row: leaving it out of the readings",
+                "Unit %s:%s did not answer %s (command %r) %d times in a row: leaving it out of the readings",
+                self._host,
+                self._port,
+                describe_wire(wire),
                 wire,
                 QUARANTINE_AFTER,
             )

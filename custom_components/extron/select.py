@@ -13,6 +13,7 @@ from homeassistant.util import dt as dt_util
 
 from . import strip_video
 from .const import DST_OPTIONS, GROUP_OPTIONS, LOCK_OPTIONS, SOURCE_MIXED
+from .dsc_entities import is_dsc301, setup_dsc_selects
 from .entity import (
     ExtronConfigEntry,
     ExtronEntity,
@@ -22,7 +23,6 @@ from .entity import (
     source_options,
 )
 from .protocol import MAX_OFFSET_MINUTES, MIN_OFFSET_MINUTES
-from .dsc_entities import is_dsc301, setup_dsc_selects
 from .scaler_entities import setup_scaler_selects
 
 LOCK_BY_LABEL = {label: mode for mode, label in LOCK_OPTIONS.items()}

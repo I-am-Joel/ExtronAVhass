@@ -24,10 +24,17 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from .const import DST_OPTIONS, SOURCE_NONE
-from .entity import ExtronConfigEntry, ExtronEntity, is_scaler
-from .protocol import parse_clock
 from .dsc_entities import is_dsc301, setup_dsc_sensors
+from .entity import ExtronConfigEntry, ExtronEntity, is_scaler, preset_attributes
+from .protocol import parse_clock
 from .scaler_entities import setup_scaler_sensors
+from .status import (
+    ExtronAddressSensor,
+    ExtronLastStoreSensor,
+    ExtronPortSensor,
+    ExtronStatusSensor,
+    ScalerStatusSensor,
+)
 
 STATE_SAVED = "saved"
 STATE_EMPTY = "empty"
@@ -41,12 +48,24 @@ async def async_setup_entry(
     """Set up one sensor per preset the unit has."""
     if is_dsc301(entry):
         await setup_dsc_sensors(entry, async_add_entities)
+        async_add_entities(
+            [ScalerStatusSensor(entry), ExtronAddressSensor(entry), ExtronPortSensor(entry)]
+        )
         return
     if is_scaler(entry):
         await setup_scaler_sensors(entry, async_add_entities)
+        async_add_entities(
+            [ScalerStatusSensor(entry), ExtronAddressSensor(entry), ExtronPortSensor(entry)]
+        )
         return
     client = entry.runtime_data.client
-    entities: list[SensorEntity] = [ExtronRoutingSummary(entry)]
+    entities: list[SensorEntity] = [
+        ExtronStatusSensor(entry),
+        ExtronLastStoreSensor(entry),
+        ExtronAddressSensor(entry),
+        ExtronPortSensor(entry),
+        ExtronRoutingSummary(entry),
+    ]
     entities.extend(
         ExtronPresetSensor(entry, p) for p in range(1, client.preset_count + 1)
     )
@@ -342,9 +361,5 @@ class ExtronPresetSensor(ExtronEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return the preset number and name."""
-        info = self._client.presets.get(self._preset)
-        return {
-            "preset": self._preset,
-            "preset_name": info.name if info and info.saved else None,
-        }
+        """The preset's name, its Home Assistant description and what it holds."""
+        return preset_attributes(self._entry, self._preset)

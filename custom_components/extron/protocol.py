@@ -18,8 +18,8 @@ import contextlib
 import logging
 import re
 import socket
-from collections.abc import Callable, Coroutine
-from dataclasses import dataclass
+from collections.abc import Callable, Coroutine, Iterable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, tzinfo
 from typing import Any
 
@@ -52,6 +52,101 @@ ERROR_TEXT = {
 }
 
 
+MAX_BUFFER = 4096  # characters kept of what the unit has sent but nobody has read yet
+
+
+def _layer_word(symbol: str) -> str:
+    return {"!": "video and audio", "%": "video", "$": "audio"}[symbol]
+
+
+def _info_word(command: str) -> str:
+    return {
+        "CN": "the unit name",
+        "CI": "the IP address",
+        "CS": "the subnet mask",
+        "CG": "the gateway",
+        "CH": "the MAC address",
+        "DH": "the DHCP setting",
+        "CC": "the number of open connections",
+        "CT": "the clock",
+        "CZ": "the time zone",
+        "CX": "the daylight saving rule",
+        "0TC": "the connection timeout",
+        "1CP": "the serial port settings",
+        "DF": "the free file space",
+        "CV": "the reply mode",
+    }.get(command, f"{command}")
+
+
+_WIRE_WORDS: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...] = (
+    (re.compile(r"^(\d+)\*(\d+)V$"), lambda m: f"setting the volume of output {m[1]} to {m[2]}"),
+    (re.compile(r"^(\d+)V$"), lambda m: f"reading the volume of output {m[1]}"),
+    (
+        re.compile(r"^(\d+)\*(\d+)([Gg])$"),
+        lambda m: f"setting the level of input {m[1]} to {'-' if m[3] == 'g' else '+'}{m[2]} dB",
+    ),
+    (re.compile(r"^(\d+)G$"), lambda m: f"reading the level of input {m[1]}"),
+    (
+        re.compile(r"^(\d+)\*(\d+)([!%$])$"),
+        lambda m: f"tying input {m[1]} to output {m[2]} ({_layer_word(m[3])})"
+        if m[1] != "0"
+        else f"untying output {m[2]} ({_layer_word(m[3])})",
+    ),
+    (
+        re.compile(r"^(\d+)\*([!%$])$"),
+        lambda m: f"tying input {m[1]} to every output ({_layer_word(m[2])})"
+        if m[1] != "0"
+        else f"untying every output ({_layer_word(m[2])})",
+    ),
+    (
+        re.compile(r"^(\d+)\*([01])([BZ])$"),
+        lambda m: f"{'muting' if m[2] == '1' else 'unmuting'} the {'video' if m[3] == 'B' else 'audio'} of output {m[1]}",
+    ),
+    (
+        re.compile(r"^([01])\*([BZ])$"),
+        lambda m: f"{'muting' if m[1] == '1' else 'unmuting'} the {'video' if m[2] == 'B' else 'audio'} of every output",
+    ),
+    (re.compile(r"^X$"), lambda m: "reading the front-panel lock"),
+    (re.compile(r"^([012])X$"), lambda m: "setting the front-panel lock"),
+    (re.compile(r"^(\d+)\.$"), lambda m: f"recalling preset {m[1]}"),
+    (re.compile(r"^(\d+),$"), lambda m: f"saving preset {m[1]}"),
+    (re.compile(rf"^{ESC}(\d+)ZG\r$"), lambda m: f"clearing preset {m[1]}"),
+    (
+        re.compile(rf"^{ESC}0\*(\d+)\*([12])VC\r$"),
+        lambda m: f"reading the {'video' if m[2] == '1' else 'audio'} ties",
+    ),
+    (
+        re.compile(rf"^{ESC}(\d+)\*(\d+)\*([12])VC\r$"),
+        lambda m: f"reading what preset {m[1]} holds ({'video' if m[3] == '1' else 'audio'})",
+    ),
+    (re.compile(rf"^{ESC}VM\r$"), lambda m: "reading the mutes"),
+    (re.compile(rf"^{ESC}I\r$"), lambda m: "reading the input groups"),
+    (re.compile(rf"^{ESC}O\r$"), lambda m: "reading the output groups"),
+    (re.compile(rf"^{ESC}(\d{{1,32}})([IO])\r$"), lambda m: f"setting the {'input' if m[2] == 'I' else 'output'} groups"),
+    (re.compile(rf"^{ESC}(\d+)N([IOG])\r$"), lambda m: f"reading the name of {'input' if m[2] == 'I' else 'output' if m[2] == 'O' else 'preset'} {m[1]}"),
+    (re.compile(rf"^{ESC}Z([ZAV])\r$"), lambda m: "resetting " + {"Z": "all mutes", "A": "all input levels", "V": "all output volumes"}[m[1]]),
+    (re.compile(rf"^{ESC}[^\r]+CT\r$"), lambda m: "setting the clock" if re.search(r"\d/\d", m[0]) else "reading the clock"),
+    (re.compile(rf"^{ESC}[+-]\d\d:\d\dCZ\r$"), lambda m: "setting the time zone"),
+    (re.compile(rf"^{ESC}([0-3])CX\r$"), lambda m: "setting the daylight saving rule"),
+    (re.compile(rf"^{ESC}([0-3])CV\r$"), lambda m: "setting the reply mode"),
+    (re.compile(rf"^{ESC}([A-Z0-9]{{2,3}})\r$"), lambda m: f"reading {_info_word(m[1])}"),
+    (re.compile(r"^S$"), lambda m: "reading the power and temperature status"),
+    (re.compile(r"^Q$"), lambda m: "reading the firmware version"),
+    (re.compile(r"^N$"), lambda m: "reading the part number"),
+    (re.compile(r"^I$"), lambda m: "reading the unit's size"),
+)
+
+
+def describe_wire(wire: str) -> str:
+    """Say in words what a command does, for error messages ("reading the volume of output 3")."""
+    for pattern, words in _WIRE_WORDS:
+        match = pattern.match(wire)
+        if match:
+            return words(match)
+    shown = wire.replace(ESC, "Esc ").replace("\r", "").strip()
+    return f"sending {shown!r}"
+
+
 class ExtronError(Exception):
     """Base class for errors from this module."""
 
@@ -71,10 +166,11 @@ class ExtronAuthError(ExtronError):
 class ExtronCommandError(ExtronError):
     """The unit answered with an error code."""
 
-    def __init__(self, code: int) -> None:
-        """Remember the code."""
+    def __init__(self, code: int, what: str | None = None) -> None:
+        """Remember the code (and, if known, what was being attempted)."""
         self.code = code
-        super().__init__(f"Unit reported E{code:02d} ({ERROR_TEXT.get(code, 'error')})")
+        suffix = f" ({what})" if what else ""
+        super().__init__(f"Unit reported E{code:02d}: {ERROR_TEXT.get(code, 'error')}{suffix}")
 
 
 class ExtronReadOnlyError(ExtronError):
@@ -273,10 +369,12 @@ def parse_digits(line: str, count: int) -> list[int] | None:
 
 @dataclass
 class Preset:
-    """What the unit holds for one preset."""
+    """What the unit holds for one preset (its ties are read separately, see async_read_preset_contents)."""
 
     saved: bool
     name: str = ""
+    video: dict[int, int] = field(default_factory=dict)  # output -> input (0 = untied)
+    audio: dict[int, int] = field(default_factory=dict)
 
 
 _RE_VMUTE = re.compile(r"^Vmt(\d+)\*([01])$")
@@ -456,6 +554,16 @@ class ExtronLink:
         if not chunk:
             raise ExtronConnectionError("Connection closed by the unit")
         self._text += self._decode(chunk)
+        if len(self._text) > MAX_BUFFER:
+            # Nothing the unit says is anywhere near this long: a unit (or a bridge) that floods the
+            # connection must not be able to grow the buffer without limit. Keep the newest part.
+            _LOGGER.warning(
+                "Unit %s:%s sent more than %d characters without being read: dropping the oldest",
+                self._host,
+                self._port,
+                MAX_BUFFER,
+            )
+            self._text = self._text[-MAX_BUFFER:]
         return True
 
     async def _gather(self, quiet: float, maximum: float) -> str:
@@ -635,6 +743,8 @@ class ExtronClient:
         self.groups_out: list[int] | None = None
         self.presets: dict[int, Preset] = {}
         self.preset_count = 0
+        self.preset_contents_time: datetime | None = None  # when the ties of the presets were last read
+        self.last_store: tuple[int, datetime] | None = None  # the preset the unit last acknowledged saving
         self.status: dict[str, float] = {}
         self.info: dict[str, str | int | bool] = {}
         self.banner: dict[str, str] = {}
@@ -812,10 +922,11 @@ class ExtronClient:
                     raise
                 if line is None:
                     self._silent(wire)
-                    self._record_error("No reply from the unit")
+                    message = f"No reply from the unit ({describe_wire(wire)})"
+                    self._record_error(message)
                     # A late reply would put every later answer out of step: start again.
                     self._spawn(self._close_links())
-                    raise ExtronTimeoutError("No reply from the unit")
+                    raise ExtronTimeoutError(message)
                 self._answered(wire)
                 lines.append(line)
                 if wire in settle:
@@ -856,9 +967,10 @@ class ExtronClient:
                         self._dispatch(inbox.get_nowait())
                 if line is None:
                     self._silent(wire)
-                    self._record_error("No reply from the unit")
+                    message = f"No reply from the unit ({describe_wire(wire)})"
+                    self._record_error(message)
                     self._spawn(self._close_links())
-                    raise ExtronTimeoutError("No reply from the unit")
+                    raise ExtronTimeoutError(message)
                 self._answered(wire)
                 lines.append(line)
         self.last_reply = datetime.now(UTC)
@@ -900,7 +1012,7 @@ class ExtronClient:
         (line,) = await self._request_many([wire])
         code = error_code(line)
         if code is not None:
-            error = ExtronCommandError(code)
+            error = ExtronCommandError(code, describe_wire(wire))
             self._record_error(str(error))
             raise error
         return line
@@ -1127,8 +1239,13 @@ class ExtronClient:
         """Save the current ties into a preset, overwriting whatever it held."""
         self._check_writable()
         self._check_preset(preset)
-        await self._request(f"{preset},")
+        reply = await self._request(f"{preset},")
+        # Only a store the unit acknowledges ("Spr05") is recorded as done.
+        match = re.fullmatch(r"Spr(\d+)", reply.strip())
+        if match and int(match.group(1)) == preset:
+            self.last_store = (preset, datetime.now(UTC))
         await self.async_refresh_presets()
+        await self.async_read_preset_contents([preset])
 
     async def async_clear_preset(self, preset: int) -> None:
         """Erase a preset."""
@@ -1272,9 +1389,54 @@ class ExtronClient:
                 found[number].name = (
                     _make_name(line, "") if "unassigned" not in line else ""
                 )
+        for number, preset in found.items():
+            before = self.presets.get(number)
+            if before is not None and before.saved and preset.saved:
+                preset.video, preset.audio = before.video, before.audio
+        # A preset that is saved but has no contents yet (it was saved at the front panel, say) is read.
+        unread = [n for n, preset in found.items() if preset.saved and not (preset.video or preset.audio)]
         self.presets = found
         self.preset_count = count
         self._notify()
+        if unread and self._ready.is_set():
+            self._spawn(self.async_read_preset_contents(unread))
+
+    async def async_read_preset_contents(self, presets: Iterable[int] | None = None) -> None:
+        """Read the ties each saved preset holds (the unit shows them without recalling anything).
+
+        ``Esc N*B*kVC`` lists the ties of preset N for outputs B to B+15 (B is 1, or 17 for a
+        unit with more than 16 outputs), k = 1 for video and 2 for audio; a preset that is not
+        saved answers E11. A tie of 0 means the output is untied.
+        """
+        wanted = sorted(presets) if presets is not None else sorted(self.presets)
+        kinds = (1, 2) if self.audio_present else (1,)
+        blocks = (1, 17) if self.outputs > 16 else (1,)
+        for number in wanted:
+            preset = self.presets.get(number)
+            if preset is None or not preset.saved:
+                continue
+            wires = [f"{ESC}{number}*{b}*{k}VC\r" for k in kinds for b in blocks]
+            lines = await self._request_many(wires, skip_with="E13")
+            video: dict[int, int] = {}
+            audio: dict[int, int] = {}
+            for (kind, start), line in zip(
+                [(k, b) for k in kinds for b in blocks], lines, strict=True
+            ):
+                if error_code(line) is not None:
+                    continue
+                target = video if kind == 1 else audio
+                for index, value in enumerate(parse_tie_list(line)):
+                    output = start + index
+                    if value is not None and output <= self.outputs:
+                        target[output] = value
+            preset.video, preset.audio = video, audio
+        self.preset_contents_time = datetime.now(UTC)
+        self._notify()
+
+    async def _refresh_presets_and_contents(self, preset: int) -> None:
+        """After an announcement about one preset: which are saved, and what that preset holds."""
+        await self.async_refresh_presets()
+        await self.async_read_preset_contents([preset])
 
     # -- events -------------------------------------------------------------------------------
 
@@ -1334,7 +1496,11 @@ class ExtronClient:
         elif line == "Qik" or _RE_RECALL.match(line):
             self._spawn(self._refresh_ties())
             changed = False
-        elif _RE_PRESET_EVENT.match(line) or _RE_NAME_PRESET.match(line):
+        elif match := _RE_PRESET_EVENT.match(line):
+            # A preset was saved or cleared (at the front panel, say): look at the saved ones again.
+            self._spawn(self._refresh_presets_and_contents(int(match.group(2))))
+            changed = False
+        elif _RE_NAME_PRESET.match(line):
             self._spawn(self.async_refresh_presets())
             changed = False
         else:
@@ -1420,6 +1586,8 @@ class ExtronClient:
             await self._refresh_info()
             self._ready.set()
             self._set_available(True)
+            if self.preset_contents_time is None:
+                self._spawn(self.async_read_preset_contents())
             loop = asyncio.get_running_loop()
             last_full = last_keepalive = loop.time()
             while True:

@@ -4,15 +4,20 @@ from __future__ import annotations
 
 from collections.abc import Awaitable
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
+from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import CALLBACK_TYPE, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.event import async_call_later
 
-from .const import DOMAIN, SOURCE_NONE
+from .const import CONFIRM_SECONDS, CONFIRM_SUFFIX, DOMAIN, SOURCE_NONE
 from .in1508 import Extron1508Client
+from .presets import summarise_routes
 from .protocol import ExtronClient, ExtronError, ExtronReadOnlyError
 
 
@@ -32,6 +37,7 @@ class ExtronData:
     read_only: bool = False
     applied_options: dict = field(default_factory=dict)
     show_advanced: bool = False
+    preset_descriptions: dict[int, str] = field(default_factory=dict)  # held in Home Assistant only
 
 
 @dataclass
@@ -99,8 +105,8 @@ class ExtronEntity(Entity):
 
     @property
     def available(self) -> bool:
-        """Return whether the unit is answering."""
-        return self._client.available
+        """Return whether the unit is answering (and not busy with a scan that locks the controls)."""
+        return self._client.available and not getattr(self._client, "scanning", False)
 
     async def async_added_to_hass(self) -> None:
         """Subscribe to state changes."""
@@ -125,3 +131,101 @@ class ExtronEntity(Entity):
             raise ServiceValidationError(str(err)) from err
         except ExtronError as err:
             raise HomeAssistantError(f"Extron command failed: {err}") from err
+
+
+class DoublePressButton(ExtronEntity, ButtonEntity):
+    """A button that needs two presses within a few seconds (``CONFIRM_SECONDS``).
+
+    The first press arms it and Home Assistant shows the warning as an error pop-up, so nothing
+    happens by accident; a second press within the time carries the action out. This is the
+    same behaviour, with the same wording, as the Kramer integration's double-press buttons.
+    The ``armed`` attribute says whether the next press will go ahead.
+    """
+
+    _warning = ""
+
+    def __init__(self, entry: ExtronConfigEntry, key: str) -> None:
+        """Initialise."""
+        super().__init__(entry, key)
+        self._armed = False
+        self._expire: CALLBACK_TYPE | None = None
+
+    @property
+    def armed(self) -> bool:
+        """Whether the first press was made and the time has not run out."""
+        return self._armed
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Show whether the button is waiting for its second press."""
+        return {"armed": self.armed}
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Stop the timer."""
+        self._cancel_expiry()
+
+    def _cancel_expiry(self) -> None:
+        if self._expire is not None:
+            self._expire()
+            self._expire = None
+
+    @callback
+    def _expired(self, _now: datetime) -> None:
+        self._expire = None
+        self._armed = False
+        self.async_write_ha_state()
+
+    def _arm(self) -> None:
+        self._armed = True
+        self._cancel_expiry()
+        self._expire = async_call_later(self.hass, CONFIRM_SECONDS, self._expired)
+        self.async_write_ha_state()
+
+    def _disarm(self) -> None:
+        self._armed = False
+        self._cancel_expiry()
+        self.async_write_ha_state()
+
+    def _needs_confirmation(self) -> bool:
+        """Whether this press must be confirmed (a preset button only asks about a saved preset)."""
+        return True
+
+    def _warning_text(self) -> str:
+        """What the first press says (a button that names a preset overrides this)."""
+        return self._warning
+
+    async def _act(self) -> None:
+        raise NotImplementedError
+
+    async def async_press(self) -> None:
+        """First press: arm and show the warning. A second press within the time: act."""
+        self._ensure_writable()
+        if not self._needs_confirmation() or self.armed:
+            self._disarm()
+            await self._act()
+            return
+        self._arm()
+        raise HomeAssistantError(
+            f"{self._warning_text()} {CONFIRM_SUFFIX.format(seconds=CONFIRM_SECONDS)}"
+        )
+
+
+def preset_attributes(entry: ExtronConfigEntry, preset: int) -> dict[str, Any]:
+    """What the preset buttons and sensors say about one preset (shared so they never disagree)."""
+    data = entry.runtime_data
+    client = data.client
+    info = client.presets.get(preset)
+    saved = bool(info and info.saved)
+    contents = None
+    if saved and info is not None and (info.video or info.audio):
+        contents = f"video {summarise_routes(info.video)}"
+        if client.audio_present:
+            contents += f"; audio {summarise_routes(info.audio)}"
+    read = client.preset_contents_time
+    return {
+        "preset": preset,
+        "preset_name": info.name if saved and info and info.name else None,
+        "description": data.preset_descriptions.get(preset),
+        "contents": contents,
+        "contents_read": read.isoformat() if read and saved else None,
+    }

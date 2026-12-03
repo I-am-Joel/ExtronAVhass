@@ -25,6 +25,7 @@ from .entity import (
     number_to_name,
     source_options,
 )
+from .presets import resolve_slot
 
 MODES = {"both": (True, True), "video": (True, False), "audio": (False, True)}
 
@@ -32,6 +33,24 @@ ROUTE_SCHEMA = {
     vol.Required("input"): cv.string,
     vol.Required("outputs"): vol.All(cv.ensure_list, [cv.string], vol.Length(min=1)),
     vol.Optional("mode", default="both"): vol.In(list(MODES)),
+}
+RECALL_SCHEMA = {vol.Required("preset"): cv.string}
+STORE_SCHEMA = {
+    vol.Required("preset"): cv.string,
+    vol.Optional("confirm_overwrite", default=False): cv.boolean,
+}
+VOLUME_SCHEMA = {
+    vol.Required("outputs"): vol.All(cv.ensure_list, [cv.string], vol.Length(min=1)),
+    vol.Required("volume"): vol.All(vol.Coerce(int), vol.Range(min=0, max=64)),
+}
+LEVEL_SCHEMA = {
+    vol.Required("input"): cv.string,
+    vol.Required("level"): vol.All(vol.Coerce(int), vol.Range(min=-18, max=24)),
+}
+MUTE_SCHEMA = {
+    vol.Required("outputs"): vol.All(cv.ensure_list, [cv.string], vol.Length(min=1)),
+    vol.Required("muted"): cv.boolean,
+    vol.Optional("mode", default="audio"): vol.In(list(MODES)),
 }
 
 
@@ -44,6 +63,11 @@ async def async_setup_entry(
     async_add_entities([ExtronAllOutputs(entry)])
     platform = entity_platform.async_get_current_platform()
     platform.async_register_entity_service("route", ROUTE_SCHEMA, "async_route")
+    platform.async_register_entity_service("recall_preset", RECALL_SCHEMA, "async_recall_preset")
+    platform.async_register_entity_service("store_preset", STORE_SCHEMA, "async_store_preset")
+    platform.async_register_entity_service("set_volume", VOLUME_SCHEMA, "async_set_volume")
+    platform.async_register_entity_service("set_input_level", LEVEL_SCHEMA, "async_set_input_level")
+    platform.async_register_entity_service("set_mute", MUTE_SCHEMA, "async_set_mute")
 
 
 def _lookup(candidates: list[tuple[str, int]], text: str, what: str) -> int:
@@ -55,6 +79,10 @@ def _lookup(candidates: list[tuple[str, int]], text: str, what: str) -> int:
     if wanted.isdigit() and any(number == int(wanted) for _, number in candidates):
         return int(wanted)
     raise ServiceValidationError(f"Unknown {what}: {text!r}")
+
+
+def _is_all(texts: list[str]) -> bool:
+    return any(text.strip().casefold() == "all" for text in texts)
 
 
 class ExtronAllOutputs(ExtronEntity, MediaPlayerEntity):
@@ -97,24 +125,78 @@ class ExtronAllOutputs(ExtronEntity, MediaPlayerEntity):
             self._client.async_set_tie_all(name_to_number(self._names, source))
         )
 
-    async def async_route(self, **kwargs: Any) -> None:
-        """Tie one input to the named outputs (the action ``extron.route``)."""
+    def _input_number(self, text: str) -> int:
+        """An input by name or number; "None", "Off" or 0 untie the output."""
         data = self._data
         inputs = [(n, i) for i, n in enumerate(self._names, start=1)]
         inputs += [(n, i) for i, n in enumerate(data.in_base, start=1)]
-        inputs.append((SOURCE_NONE, 0))
-        input_number = (
-            0
-            if kwargs["input"].strip().isdigit() and int(kwargs["input"]) == 0
-            else _lookup(inputs, kwargs["input"], "input")
-        )
+        inputs += [(SOURCE_NONE, 0), ("Off", 0)]
+        if text.strip().isdigit() and int(text) == 0:
+            return 0
+        return _lookup(inputs, text, "input")
+
+    def _output_numbers(self, texts: list[str]) -> list[int]:
+        """Outputs by name or number ("all" means every output)."""
+        data = self._data
+        if _is_all(texts):
+            return list(range(1, self._client.outputs + 1))
         outputs = [(n, o) for o, n in enumerate(data.out_base, start=1)]
         outputs += [(strip_video(n), o) for o, n in enumerate(data.out_video, start=1)]
         outputs += [
             (n.removesuffix(" Audio"), o) for o, n in enumerate(data.out_audio, start=1)
         ]
-        chosen = [_lookup(outputs, text, "output") for text in kwargs["outputs"]]
+        return [_lookup(outputs, text, "output") for text in texts]
+
+    async def async_route(self, **kwargs: Any) -> None:
+        """Tie one input to the named outputs (the action ``extron.route``); "None" or "Off" unties them."""
+        input_number = self._input_number(kwargs["input"])
+        chosen = self._output_numbers(kwargs["outputs"])
         video, audio = MODES[kwargs["mode"]]
         await self._call(
             self._client.async_route(input_number, chosen, video=video, audio=audio)
         )
+
+    def _preset_number(self, text: str) -> int:
+        try:
+            return resolve_slot(text, self._data.preset_descriptions, self._client.preset_count)
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
+
+    async def async_recall_preset(self, **kwargs: Any) -> None:
+        """Recall a saved preset by number or by its Home Assistant description (``extron.recall_preset``)."""
+        preset = self._preset_number(kwargs["preset"])
+        info = self._client.presets.get(preset)
+        if not (info and info.saved):
+            raise ServiceValidationError(f"Preset {preset} is empty, so there is nothing to recall")
+        await self._call(self._client.async_recall_preset(preset))
+
+    async def async_store_preset(self, **kwargs: Any) -> None:
+        """Save the current ties into a preset (``extron.store_preset``); a saved one needs confirm_overwrite."""
+        preset = self._preset_number(kwargs["preset"])
+        info = self._client.presets.get(preset)
+        if info and info.saved and not kwargs["confirm_overwrite"]:
+            raise ServiceValidationError(
+                f"Preset {preset} is already saved. Set confirm_overwrite to true if you want to replace it."
+            )
+        await self._call(self._client.async_save_preset(preset))
+
+    async def async_set_volume(self, **kwargs: Any) -> None:
+        """Set the volume (0 to 64) of the named outputs (``extron.set_volume``)."""
+        for output in self._output_numbers(kwargs["outputs"]):
+            await self._call(self._client.async_set_volume(output, kwargs["volume"]))
+
+    async def async_set_input_level(self, **kwargs: Any) -> None:
+        """Set an input's audio level (-18 to +24 dB) (``extron.set_input_level``)."""
+        number = self._input_number(kwargs["input"])
+        if number == 0:
+            raise ServiceValidationError("Choose an input")
+        await self._call(self._client.async_set_gain(number, kwargs["level"]))
+
+    async def async_set_mute(self, **kwargs: Any) -> None:
+        """Mute or unmute the video, the audio or both of the named outputs (``extron.set_mute``)."""
+        video, audio = MODES[kwargs["mode"]]
+        for output in self._output_numbers(kwargs["outputs"]):
+            if video:
+                await self._call(self._client.async_set_mute(output, video=True, muted=kwargs["muted"]))
+            if audio and self._client.audio_present:
+                await self._call(self._client.async_set_mute(output, video=False, muted=kwargs["muted"]))

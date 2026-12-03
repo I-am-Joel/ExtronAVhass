@@ -6,9 +6,9 @@ from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .dsc_entities import is_dsc301, setup_dsc_numbers
 from .entity import ExtronConfigEntry, ExtronEntity, is_scaler
 from .protocol import MAX_GAIN, MAX_VOLUME, MIN_GAIN, MIN_VOLUME
-from .dsc_entities import is_dsc301, setup_dsc_numbers
 from .scaler_entities import setup_scaler_numbers
 
 

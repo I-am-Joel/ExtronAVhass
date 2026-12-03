@@ -444,15 +444,16 @@ class Sim:
                     table, int(m.group(1)), "Vid" if m.group(2) == "1" else "Aud"
                 ),
             )
-        if m := re.fullmatch(r"(\d+)\*1\*([12])VC", body):
+        if m := re.fullmatch(r"(\d+)\*(1|17)\*([12])VC", body):
             p = int(m.group(1))
             if not 1 <= p <= self.preset_max:
                 return self.err(conn, 13)
             if p not in self.presets:
                 return self.err(conn, 11)
-            table = self.presets[p]["video" if m.group(2) == "1" else "audio"]
+            table = self.presets[p]["video" if m.group(3) == "1" else "audio"]
             return self.send(
-                conn, self.tie_list(table, 1, "Vid" if m.group(2) == "1" else "Aud")
+                conn,
+                self.tie_list(table, int(m.group(2)), "Vid" if m.group(3) == "1" else "Aud"),
             )
         if body == "VM":
             digits = "".join(

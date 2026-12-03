@@ -15,6 +15,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 
+from .card import async_register_card
 from .const import (
     CONF_AUDIO,
     CONF_AUDIO_INPUT_NAMES,
@@ -28,21 +29,24 @@ from .const import (
     CONF_OUTPUTS,
     CONF_PASSWORD,
     CONF_PORT,
+    CONF_PRESET_DESCRIPTIONS,
     CONF_READ_ONLY,
     CONF_REFRESH_SECONDS,
     CONF_SHOW_ADVANCED,
     CONF_UNIT_NAME,
     DEFAULT_PORT,
     DEFAULT_REFRESH,
+    DEFER_RELOAD_KEY,
     DOMAIN,
     KIND_DSC301,
     KIND_IN1508,
     MAX_REFRESH,
     MIN_REFRESH,
 )
-from .entity import ExtronConfigEntry, ExtronData, ScalerData, is_scaler
 from .dsc301 import Extron301Client
+from .entity import ExtronConfigEntry, ExtronData, ScalerData, is_scaler
 from .in1508 import Extron1508Client
+from .presets import parse_descriptions
 from .protocol import ExtronClient
 
 _LOGGER = logging.getLogger(__name__)
@@ -107,7 +111,8 @@ def strip_video(name: str) -> str:
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Nothing to do globally; each unit is set up from its entry."""
+    """Serve the dashboard card (once, for all units); each unit is set up from its entry."""
+    await async_register_card(hass)
     return True
 
 
@@ -170,6 +175,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ExtronConfigEntry) -> bo
         read_only=client.read_only,
         applied_options=_without_refresh(options),
         show_advanced=bool(options.get(CONF_SHOW_ADVANCED, False)),
+        preset_descriptions=parse_descriptions(
+            options.get(CONF_PRESET_DESCRIPTIONS), client.preset_count
+        ),
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_reload))
@@ -243,8 +251,26 @@ def sync_advanced(hass: HomeAssistant, entry: ExtronConfigEntry) -> None:
             )
 
 
+@callback
+def begin_deferred_reload(hass: HomeAssistant, entry: ExtronConfigEntry) -> None:
+    """While the Configure dialogue is open, save changes without reloading (it reloads when it closes)."""
+    hass.data.setdefault(DEFER_RELOAD_KEY, {}).setdefault(entry.entry_id, False)
+
+
+@callback
+def end_deferred_reload(hass: HomeAssistant, entry: ExtronConfigEntry) -> None:
+    """Stop deferring; if anything was saved meanwhile, reload once now."""
+    pending = hass.data.get(DEFER_RELOAD_KEY, {}).pop(entry.entry_id, False)
+    if pending:
+        hass.async_create_task(_reload(hass, entry))
+
+
 async def _reload(hass: HomeAssistant, entry: ExtronConfigEntry) -> None:
-    """Reload after options or reconfiguration change."""
+    """Reload after options or reconfiguration change (held back while Configure is open)."""
+    deferred = hass.data.get(DEFER_RELOAD_KEY, {})
+    if entry.entry_id in deferred:
+        deferred[entry.entry_id] = True
+        return
     data = getattr(entry, "runtime_data", None)
     if (
         data is not None

@@ -96,7 +96,7 @@ class SimDsc:
                         match = re.match(
                             r"\*Q|0Q|[123]!|[012]X|[01][FBZ]|2B|[+-]?\d{1,2}G|1\*\d[.,]|[AQNIGBZFX!]|.",
                             buffer,
-                            re.S,
+                            re.DOTALL,
                         )
                         assert match
                         key = match.group(0)

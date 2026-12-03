@@ -28,12 +28,21 @@
         "data": {
           "password": "Administrator password"
         }
+      },
+      "confirm_same_unit": {
+        "title": "Is this the same unit?",
+        "description": "The unit at this address is called **{new_name}**, but this entry was set up for **{old_name}**. Both are a {model}. If this is the same unit (for example, you have changed its name or moved it to another bridge), tick the box and submit: this entry keeps all its entities and settings and will use the new name from now on. If it is a different unit, leave the box unticked, submit, and add it as a new device instead.",
+        "data": {
+          "same_unit": "Yes, this is the same unit"
+        }
       }
     },
     "error": {
-      "cannot_connect": "Could not reach the unit. Check the IP address and port match those defined by the device.",
-      "invalid_auth": "The unit asked for a password and it was missing or not accepted.",
-      "not_extron": "Something answered, but it did not behave like a supported Extron unit."
+      "cannot_connect": "Could not reach the unit. Check the IP address and port match those defined by the device. Reason: {reason}",
+      "invalid_auth": "The unit asked for a password and it was missing or not accepted. Reason: {reason}",
+      "not_extron": "Something answered, but it did not behave like a supported Extron unit. What went wrong: {reason}",
+      "wrong_type": "This entry was set up as a {expected}, but the unit at that address is a {found} ({reason}). An entry's type cannot be changed: remove this entry and add the unit again.",
+      "different_model": "That unit is not the same model or size: this entry is for a {expected} and the unit at that address is a {found}. Add it as a new device instead."
     },
     "abort": {
       "already_configured": "This unit is already set up.",
@@ -45,26 +54,68 @@
   "options": {
     "step": {
       "init": {
-        "title": "Names, refresh and advanced controls",
+        "title": "Configure",
+        "description": "{result}\n\nChoose what to change. Everything is saved as you go; choose Finish when you are done.",
+        "menu_options": {
+          "names": "Names",
+          "presets": "Preset descriptions",
+          "settings": "Settings",
+          "about": "About this model",
+          "finish": "Finish"
+        }
+      },
+      "names": {
+        "title": "Configure › Names",
         "description": "One name per line, in input or output order. Delete a line's text to go back to the default. Names only change what Home Assistant shows; nothing is written to the unit.",
         "data": {
           "input_names": "Video input names",
           "audio_input_names": "Audio input names",
           "output_names": "Video output names",
           "audio_output_names": "Audio output names",
+          "back": "Back to the menu without saving"
+        }
+      },
+      "presets": {
+        "title": "Configure › Presets",
+        "description": "Choose a preset to describe. Descriptions are kept in Home Assistant only; nothing is written to the unit.",
+        "data": {
+          "slot": "Preset",
+          "back": "Back to the menu"
+        }
+      },
+      "preset_edit": {
+        "title": "Configure › Presets › Preset {slot}",
+        "description": "Describe preset {slot} (for example \"Film night\"). Leave it empty to remove the description.",
+        "data": {
+          "description": "Description",
+          "back": "Back to the presets"
+        }
+      },
+      "settings": {
+        "title": "Configure › Settings",
+        "description": "The unit reports changes by itself; the refresh is only a safety net.",
+        "data": {
           "refresh_seconds": "Full refresh every (seconds)",
-          "show_advanced": "Show advanced controls"
+          "show_advanced": "Show advanced controls",
+          "back": "Back to the menu without saving"
         },
         "data_description": {
-          "refresh_seconds": "The unit reports changes by itself; this is only a safety net.",
           "show_advanced": "Turns on the group selects and the save and clear preset buttons (they are off by default). Unticking turns them off again."
         }
+      },
+      "about": {
+        "title": "Configure › About this model",
+        "description": "{notes}\n\nSelect Submit to go back to the menu."
       }
     },
     "error": {
       "wrong_count": "Give exactly one name per line, for every input or output.",
       "duplicate_names": "Two names are the same.",
-      "reserved_name": "\"None\" and \"Mixed\" are reserved."
+      "reserved_name": "\"None\" and \"Mixed\" are reserved.",
+      "description_required": "Type a description.",
+      "description_too_long": "Keep the description to 60 characters or fewer.",
+      "description_numeric": "A description cannot be only a number.",
+      "description_duplicate": "Another preset already has that description."
     },
     "abort": {
       "unit_unavailable": "The unit is not set up right now, so its names are not known. Try again once it is online."
@@ -82,15 +133,85 @@
       "fields": {
         "input": {
           "name": "Input",
-          "description": "The input's name or number, or None."
+          "description": "The input's name or number, or None or Off to untie the outputs."
         },
         "outputs": {
           "name": "Outputs",
-          "description": "One or more output names or numbers."
+          "description": "One or more output names or numbers, or All."
         },
         "mode": {
           "name": "Layers",
           "description": "Whether to change video and audio together, or only one of them."
+        }
+      }
+    },
+    "recall_preset": {
+      "name": "Recall preset",
+      "description": "Recall a saved preset by number or by its description.",
+      "fields": {
+        "preset": {
+          "name": "Preset",
+          "description": "The preset's number or its description."
+        }
+      }
+    },
+    "store_preset": {
+      "name": "Store preset",
+      "description": "Save the unit's current ties into a preset. A saved preset is only replaced when you confirm.",
+      "fields": {
+        "preset": {
+          "name": "Preset",
+          "description": "The preset's number or its description."
+        },
+        "confirm_overwrite": {
+          "name": "Confirm overwrite",
+          "description": "Must be on to replace a preset that is already saved."
+        }
+      }
+    },
+    "set_volume": {
+      "name": "Set volume",
+      "description": "Set the volume (0 to 64) of one or more outputs.",
+      "fields": {
+        "outputs": {
+          "name": "Outputs",
+          "description": "Output names or numbers, or All."
+        },
+        "volume": {
+          "name": "Volume",
+          "description": "0 to 64."
+        }
+      }
+    },
+    "set_input_level": {
+      "name": "Set input level",
+      "description": "Set an input's audio level (-18 to +24 dB).",
+      "fields": {
+        "input": {
+          "name": "Input",
+          "description": "The input's name or number."
+        },
+        "level": {
+          "name": "Level",
+          "description": "-18 to 24 dB."
+        }
+      }
+    },
+    "set_mute": {
+      "name": "Set mute",
+      "description": "Mute or unmute the video, the audio or both of one or more outputs.",
+      "fields": {
+        "outputs": {
+          "name": "Outputs",
+          "description": "Output names or numbers, or All."
+        },
+        "muted": {
+          "name": "Muted",
+          "description": "On to mute, off to unmute."
+        },
+        "mode": {
+          "name": "Layers",
+          "description": "Video, audio or both."
         }
       }
     }

@@ -13,7 +13,15 @@ from custom_components.extron.protocol import (
 )
 
 from .sim import Sim
-from .test_integration import call, enable_hidden, entity_id, finish, setup, state_of
+from .test_integration import (
+    call,
+    enable_hidden,
+    entity_id,
+    finish,
+    press_to_arm,
+    setup,
+    state_of,
+)
 
 pytestmark = pytest.mark.allow_hosts(["127.0.0.1"])
 
@@ -101,7 +109,7 @@ async def test_resets_press_twice_and_reread(hass: HomeAssistant) -> None:
     sim.volume[5] = 40
     for key in ("reset_mutes", "reset_input_levels", "reset_output_volumes"):
         button = entity_id(hass, entry, "button", key)
-        await call(hass, "button", "press", entity_id=button)
+        await press_to_arm(hass, button)
         assert hass.states.get(button).attributes["armed"] is True
     assert not [w for w in sim.writes() if w.endswith(("ZZ", "ZA", "ZV"))]  # nothing sent yet
     for key in ("reset_mutes", "reset_input_levels", "reset_output_volumes"):

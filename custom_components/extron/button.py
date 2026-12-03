@@ -4,20 +4,22 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import datetime
 from typing import Any
 
-from homeassistant.components import persistent_notification
 from homeassistant.components.button import ButtonEntity
 from homeassistant.const import EntityCategory
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
-from .const import CONFIRM_SECONDS, DOMAIN
 from .dsc_entities import is_dsc301, setup_dsc_buttons
-from .entity import ExtronConfigEntry, ExtronEntity, is_scaler
+from .entity import (
+    DoublePressButton,
+    ExtronConfigEntry,
+    ExtronEntity,
+    is_scaler,
+    preset_attributes,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -51,6 +53,8 @@ async def async_setup_entry(
     )
     if client.audio_present:
         entities += _audio_reset_buttons(entry, client)
+    if client.preset_count:
+        entities.append(ExtronRefreshContentsButton(entry))
     for preset in range(1, client.preset_count + 1):
         entities.append(ExtronRecallButton(entry, preset))
         entities.append(ExtronSaveButton(entry, preset))
@@ -99,83 +103,59 @@ class ExtronRecallButton(ExtronEntity, ButtonEntity):
         info = self._client.presets.get(self._preset)
         return super().available and bool(info and info.saved)
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """The preset's name, its Home Assistant description and what it holds."""
+        return preset_attributes(self._entry, self._preset)
+
     async def async_press(self) -> None:
         """Recall."""
         self._ensure_writable()
         await self._call(self._client.async_recall_preset(self._preset))
 
 
-class _ConfirmButton(ExtronEntity, ButtonEntity):
-    """A button that changes a preset and needs a second press within a few seconds if it holds something."""
+class _PresetChange(DoublePressButton):
+    """A button that changes a preset; it asks for a second press only if the preset is saved."""
 
     _attr_entity_category = EntityCategory.CONFIG
-    _verb = ""
-    _verb_past = ""
+    _skip_when_empty = False
 
     def __init__(self, entry: ExtronConfigEntry, preset: int, key: str) -> None:
         """Initialise."""
         super().__init__(entry, f"preset_{preset}_{key}")
         self._preset = preset
-        self._armed = False
         self._attr_entity_registry_enabled_default = self._data.show_advanced
-        self._cancel: CALLBACK_TYPE | None = None
-        self._notification_id = f"{DOMAIN}_{entry.entry_id}_{key}_{preset}"
 
-    async def async_will_remove_from_hass(self) -> None:
-        """Drop a pending confirmation timer when the entity goes away."""
-        if self._cancel is not None:
-            self._cancel()
-            self._cancel = None
+    def _saved(self) -> bool:
+        info = self._client.presets.get(self._preset)
+        return bool(info and info.saved)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Show whether the next press will go ahead."""
-        return {"armed": self._armed, "preset": self._preset}
+        """Show whether the next press will go ahead, and which preset this is."""
+        return {"armed": self.armed, "preset": self._preset}
 
-    def _action(self) -> Awaitable[None]:
-        raise NotImplementedError
+    def _needs_confirmation(self) -> bool:
+        return self._saved()
 
-    @callback
-    def _disarm(self, _now: datetime | None = None) -> None:
-        if self._cancel is not None:
-            self._cancel()
-            self._cancel = None
-        if self._armed:
-            self._armed = False
-            persistent_notification.async_dismiss(self.hass, self._notification_id)
-            self.async_write_ha_state()
+    def _label(self) -> str:
+        info = self._client.presets.get(self._preset)
+        description = self._data.preset_descriptions.get(self._preset)
+        text = description or (info.name if info else "")
+        return f" ({text})" if text else ""
 
     async def async_press(self) -> None:
-        """Act at once on an empty preset; on a saved one, arm first and act on the second press."""
-        self._ensure_writable()
-        info = self._client.presets.get(self._preset)
-        if info is None:
+        """Do nothing for an empty preset that cannot be cleared; otherwise as any double press."""
+        if self._client.presets.get(self._preset) is None:
             return
-        if info.saved and not self._armed:
-            self._armed = True
-            self._cancel = async_call_later(self.hass, CONFIRM_SECONDS, self._disarm)
-            label = f" ({info.name})" if info.name else ""
-            persistent_notification.async_create(
-                self.hass,
-                f"Double press needed: preset {self._preset}{label} on {self._entry.title} is saved. "
-                f"Press {self._attr_name!r} a second time within {CONFIRM_SECONDS} seconds to {self._verb} it.",
-                title="Extron: confirm",
-                notification_id=self._notification_id,
-            )
-            self.async_write_ha_state()
+        if not self._saved() and self._skip_when_empty:
             return
-        if not info.saved and self._skip_when_empty:
-            return
-        self._disarm()
-        await self._call(self._action())
-
-    _skip_when_empty = False
+        await super().async_press()
 
 
-class ExtronSaveButton(_ConfirmButton):
+class ExtronSaveButton(_PresetChange):
     """Save the current ties into a preset (overwrites after a second press if it is already saved)."""
 
-    _verb = "overwrite"
     _attr_icon = "mdi:content-save"
 
     def __init__(self, entry: ExtronConfigEntry, preset: int) -> None:
@@ -183,14 +163,19 @@ class ExtronSaveButton(_ConfirmButton):
         super().__init__(entry, preset, "save")
         self._attr_name = f"Save preset {preset} (double press if saved)"
 
-    def _action(self) -> Awaitable[None]:
-        return self._client.async_save_preset(self._preset)
+    def _warning_text(self) -> str:
+        return (
+            f"Preset {self._preset}{self._label()} on {self._entry.title} is saved: "
+            "saving will overwrite it with the current ties."
+        )
+
+    async def _act(self) -> None:
+        await self._call(self._client.async_save_preset(self._preset))
 
 
-class ExtronClearButton(_ConfirmButton):
+class ExtronClearButton(_PresetChange):
     """Erase a saved preset (after a second press)."""
 
-    _verb = "erase"
     _attr_icon = "mdi:delete-outline"
     _skip_when_empty = True
 
@@ -199,12 +184,18 @@ class ExtronClearButton(_ConfirmButton):
         super().__init__(entry, preset, "clear")
         self._attr_name = f"Clear preset {preset} (double press if saved)"
 
-    def _action(self) -> Awaitable[None]:
-        return self._client.async_clear_preset(self._preset)
+    def _warning_text(self) -> str:
+        return (
+            f"Preset {self._preset}{self._label()} on {self._entry.title} is saved: "
+            "clearing will erase it."
+        )
+
+    async def _act(self) -> None:
+        await self._call(self._client.async_clear_preset(self._preset))
 
 
-class ExtronResetButton(ExtronEntity, ButtonEntity):
-    """A milder reset of every mutes, levels or volumes at once. It always needs a second press within a few seconds."""
+class ExtronResetButton(DoublePressButton):
+    """A milder reset of every mutes, levels or volumes at once. It always needs a second press."""
 
     _attr_entity_category = EntityCategory.CONFIG
 
@@ -224,52 +215,32 @@ class ExtronResetButton(ExtronEntity, ButtonEntity):
         self._attr_name = name
         self._attr_icon = icon
         self._effect = effect
-        self._action = action
-        self._armed = False
-        self._cancel: CALLBACK_TYPE | None = None
+        self._reset = action
         self._attr_entity_registry_enabled_default = (
             enabled_by_default or self._data.show_advanced
         )
-        self._notification_id = f"{DOMAIN}_{entry.entry_id}_{key}"
 
-    async def async_will_remove_from_hass(self) -> None:
-        """Drop a pending confirmation timer when the entity goes away."""
-        if self._cancel is not None:
-            self._cancel()
-            self._cancel = None
+    def _warning_text(self) -> str:
+        return f"This will {self._effect} on {self._entry.title}."
 
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Show whether the next press will go ahead."""
-        return {"armed": self._armed}
+    async def _act(self) -> None:
+        await self._call(self._reset())
 
-    @callback
-    def _disarm(self, _now: datetime | None = None) -> None:
-        if self._cancel is not None:
-            self._cancel()
-            self._cancel = None
-        if self._armed:
-            self._armed = False
-            persistent_notification.async_dismiss(self.hass, self._notification_id)
-            self.async_write_ha_state()
+
+class ExtronRefreshContentsButton(ExtronEntity, ButtonEntity):
+    """Read what every saved preset holds again (a preset saved at the front panel may not be announced)."""
+
+    _attr_name = "Refresh preset contents"
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_icon = "mdi:refresh"
+
+    def __init__(self, entry: ExtronConfigEntry) -> None:
+        """Initialise."""
+        super().__init__(entry, "refresh_preset_contents")
 
     async def async_press(self) -> None:
-        """Arm on the first press; act on the second."""
-        self._ensure_writable()
-        if not self._armed:
-            self._armed = True
-            self._cancel = async_call_later(self.hass, CONFIRM_SECONDS, self._disarm)
-            persistent_notification.async_create(
-                self.hass,
-                f"Double press needed: press {self._attr_name!r} on {self._entry.title} a second "
-                f"time within {CONFIRM_SECONDS} seconds to {self._effect}.",
-                title="Extron: confirm",
-                notification_id=self._notification_id,
-            )
-            self.async_write_ha_state()
-            return
-        self._disarm()
-        await self._call(self._action())
+        """Read the contents of every saved preset."""
+        await self._call(self._client.async_read_preset_contents())
 
 
 class ExtronSyncClockButton(ExtronEntity, ButtonEntity):

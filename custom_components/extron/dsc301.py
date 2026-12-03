@@ -17,9 +17,12 @@ What was learnt from the real unit (firmware 1.02), through the bridge at 9600 b
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from .in1508 import (
@@ -27,7 +30,9 @@ from .in1508 import (
     Extron1508Client,
     Extron1508CommandError,
 )
-from .protocol import ExtronLink, ExtronTimeoutError
+from .protocol import ExtronError, ExtronLink, ExtronTimeoutError
+
+_LOGGER = logging.getLogger(__name__)
 
 ESC = "\x1b"
 PART_PREFIX = "60-1253"
@@ -337,6 +342,35 @@ class UserPreset:
     name: str
 
 
+# What a user preset stores that can be read back: picture, size and position (the unit has these
+# only for the selected input and only while it has a signal).
+SCAN_KEYS = (
+    "contrast", "brightness", "detail", "colour", "tint",
+    "h_position", "v_position", "width", "height",
+)  # fmt: skip
+# The ones that are put back after the scan (colour and tint read E17 on HDMI and are not written).
+RESTORE_KEYS = ("contrast", "brightness", "detail", "h_position", "v_position", "width", "height")
+SCAN_RECALL_SECONDS = 2.0  # the unit needs a moment to settle after a recall
+
+
+@dataclass
+class ScannedPreset:
+    """One user preset of one input as read by "Refresh user presets"."""
+
+    name: str
+    saved: bool
+    values: dict[str, int] | None = None  # None: not readable (no signal on that input)
+    note: str = ""
+
+
+@dataclass
+class UserPresetScan:
+    """Every input's user presets, in one place."""
+
+    time: datetime | None = None
+    inputs: dict[int, dict[int, ScannedPreset]] = field(default_factory=dict)
+
+
 class Extron301Client(Extron1508Client):
     """Keeps a DSC 301 HD's state up to date and carries out changes."""
 
@@ -355,6 +389,9 @@ class Extron301Client(Extron1508Client):
         self.input_lock_status: int | None = None
         self.saver_status: int | None = None
         self.presets: dict[int, UserPreset] = {}
+        self.scan = UserPresetScan()
+        self.scanning = False
+        self._scan_task: asyncio.Task | None = None
 
     # -- what the entities ask --------------------------------------------------
 
@@ -391,6 +428,18 @@ class Extron301Client(Extron1508Client):
         }
 
     # -- changes ---------------------------------------------------------------------
+
+    def _check_writable(self) -> None:
+        super()._check_writable()
+        if self.scanning and asyncio.current_task() is not self._scan_task:
+            raise ValueError(
+                "The user presets are being read: wait until that has finished (about a minute)"
+            )
+
+    def _settle(self) -> None:
+        """Read the state again after the unit goes quiet (not in the middle of a scan)."""
+        if not self.scanning:
+            super()._settle()
 
     async def async_set(self, key: str, value: int, x: int | None = None) -> None:
         """Change one setting (``x`` is the input or format it belongs to)."""
@@ -438,6 +487,125 @@ class Extron301Client(Extron1508Client):
     def _check_preset(preset: int) -> None:
         if not 1 <= preset <= PRESETS:
             raise ValueError(f"The unit has user presets 1 to {PRESETS}")
+
+    def start_user_preset_scan(self) -> None:
+        """Start the scan in the background (it takes about a minute) and lock the other controls at once."""
+        self._check_writable()
+        if self.scanning:
+            raise ValueError("The user presets are already being read")
+        self.scanning = True
+        self._notify()
+        task = asyncio.create_task(self._scan_in_background())
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+
+    async def _scan_in_background(self) -> None:
+        try:
+            await self.async_refresh_user_presets(_started=True)
+        except (ExtronError, ValueError) as err:
+            _LOGGER.warning("Reading the DSC 301 HD user presets failed: %s", err)
+            self._record_error(f"Reading the user presets failed: {err}")
+
+    async def async_refresh_user_presets(self, *, _started: bool = False) -> None:
+        """Read what every input's user presets hold, then put everything back.
+
+        The unit shows a user preset's settings only by recalling it on its own input, so the scan
+        switches Auto switch off, selects each input in turn, recalls each assigned preset where
+        that input has a signal, reads the picture, size and position, and finally puts back the
+        selected input, its live picture, size and position, and Auto switch. An input without a
+        signal gives only the preset names. Nothing is saved and nothing is cleared.
+        """
+        if not _started:
+            self._check_writable()
+            if self.scanning:
+                raise ValueError("The user presets are already being read")
+            self.scanning = True
+        self._scan_task = asyncio.current_task()
+        self._notify()
+        original_input = self.selected_input
+        original_auto = self.value("auto_switch")
+        original: dict[str, int | None] = {}
+        had_signal = False
+        try:
+            await self._read_state()
+            original_input = self.selected_input
+            original_auto = self.value("auto_switch")
+            had_signal = self.selected_has_signal
+            original = {key: self.value(key) for key in RESTORE_KEYS}
+            if original_input not in (1, 2, 3):
+                raise ExtronError("The selected input could not be read, so the presets were not read")
+            if original_auto:
+                await self.async_set("auto_switch", 0)
+            result = UserPresetScan(inputs={})
+            for number in range(1, INPUTS + 1):
+                result.inputs[number] = await self._scan_input(number)
+            result.time = datetime.now(UTC)
+            self.scan = result
+        finally:
+            await self._restore_after_scan(original_input, original_auto, original, had_signal)
+            self.scanning = False
+            self._scan_task = None
+            self._notify()
+
+    async def _scan_input(self, number: int) -> dict[int, ScannedPreset]:
+        """Select an input and read its user presets."""
+        found: dict[int, ScannedPreset] = {}
+        await self._request(f"{number}!", rf"In{number} All", SELECT_TIMEOUT)
+        selected = await self._read_number("!", re.compile(rf"^{_DIGITS}$"))
+        if selected != number:
+            for preset in range(1, PRESETS + 1):
+                found[preset] = ScannedPreset("", False, None, "the input could not be selected")
+            return found
+        width = await self._read_number(esc("HSIZ"), re.compile(rf"^{_DIGITS}$"))
+        has_signal = bool(width)
+        for preset in range(1, PRESETS + 1):
+            name = await self._read_text(esc(f"1*{preset}PNAM"), r".+")
+            if name is None or name == UNASSIGNED:
+                found[preset] = ScannedPreset("", False)
+                continue
+            if not has_signal:
+                found[preset] = ScannedPreset(
+                    name, True, None, "no signal on this input, so its settings cannot be read"
+                )
+                continue
+            await self._request(f"1*{preset}.", rf"1Rpr{preset}", SELECT_TIMEOUT)
+            await asyncio.sleep(SCAN_RECALL_SECONDS)
+            values: dict[str, int] = {}
+            for key in SCAN_KEYS:
+                read = await self._read_number(
+                    BY_KEY[key].wire(BY_KEY[key].read), re.compile(rf"^{_DIGITS}$")
+                )
+                if read is not None:
+                    values[key] = read
+            found[preset] = ScannedPreset(name, True, values)
+        return found
+
+    async def _restore_after_scan(
+        self,
+        input_number: int | None,
+        auto: int | None,
+        original: dict[str, int | None],
+        had_signal: bool,
+    ) -> None:
+        """Put the unit back as it was; a failure here is logged and never hides an earlier error."""
+        try:
+            if input_number in (1, 2, 3):
+                shown = await self._read_number("!", re.compile(rf"^{_DIGITS}$"))
+                if shown != input_number:
+                    await self._request(f"{input_number}!", rf"In{input_number} All", SELECT_TIMEOUT)
+                    await asyncio.sleep(SCAN_RECALL_SECONDS)
+            if had_signal:
+                await self._read_state()  # what the last recall left on the unit
+                for key in RESTORE_KEYS:
+                    value = original.get(key)
+                    if value is not None and self.value(key) != value:
+                        await self.async_set(key, value)
+            if auto is not None:
+                await self.async_set("auto_switch", auto)
+            await self._read_state()
+        except (ExtronError, ValueError, OSError) as err:
+            _LOGGER.warning("Could not put the DSC 301 HD back after reading its presets: %s", err)
+            self._record_error(f"Could not put everything back after reading the presets: {err}")
 
     # -- reads -------------------------------------------------------------------------
 

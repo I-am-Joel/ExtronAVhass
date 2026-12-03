@@ -18,12 +18,15 @@ from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
 )
 
-from . import refresh_seconds
+from . import begin_deferred_reload, end_deferred_reload, refresh_seconds
 from .const import (
     CONF_AUDIO,
     CONF_AUDIO_INPUT_NAMES,
@@ -37,6 +40,7 @@ from .const import (
     CONF_OUTPUTS,
     CONF_PASSWORD,
     CONF_PORT,
+    CONF_PRESET_DESCRIPTIONS,
     CONF_READ_ONLY,
     CONF_REFRESH_SECONDS,
     CONF_SHOW_ADVANCED,
@@ -51,6 +55,13 @@ from .const import (
     SOURCE_NONE,
 )
 from .entity import ExtronData, ScalerData
+from .notes import model_notes
+from .presets import (
+    parse_descriptions,
+    serialise_descriptions,
+    slot_label,
+    validate_description,
+)
 from .protocol import (
     ExtronAuthError,
     ExtronConnectionError,
@@ -72,6 +83,17 @@ def _model_name(info: Mapping[str, Any]) -> str:
     )
 
 
+KIND_LABELS = {
+    KIND_IN1508: "IN1508 scaling switcher",
+    KIND_DSC301: "DSC 301 HD scaler",
+}
+
+
+def kind_label(kind: str | None) -> str:
+    """Name a unit type in words for error messages (anything else is a matrix switcher)."""
+    return KIND_LABELS.get(kind or "", "matrix switcher")
+
+
 class ExtronConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle setup, reconfiguration and re-authentication."""
 
@@ -80,6 +102,8 @@ class ExtronConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         """Initialise."""
         self._reauth_entry: ConfigEntry | None = None
+        self._placeholders: dict[str, str] = {"reason": "", "expected": "", "found": ""}
+        self._pending: tuple[dict[str, Any], dict[str, Any]] = ({}, {})
 
     @staticmethod
     @callback
@@ -97,12 +121,15 @@ class ExtronConfigFlow(ConfigFlow, domain=DOMAIN):
                 int(user_input.get(CONF_PORT, DEFAULT_PORT)),
                 user_input.get(CONF_PASSWORD, "") or "",
             )
-        except ExtronAuthError:
+        except ExtronAuthError as err:
             errors["base"] = "invalid_auth"
-        except (ExtronConnectionError, ExtronTimeoutError):
+            self._placeholders["reason"] = str(err)
+        except (ExtronConnectionError, ExtronTimeoutError) as err:
             errors["base"] = "cannot_connect"
-        except ExtronError:
+            self._placeholders["reason"] = str(err)
+        except ExtronError as err:
             errors["base"] = "not_extron"
+            self._placeholders["reason"] = str(err)
         return None
 
     def _schema(self, defaults: Mapping[str, Any], *, with_name: bool) -> vol.Schema:
@@ -166,6 +193,7 @@ class ExtronConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=self._schema(user_input or {}, with_name=True),
             errors=errors,
+            description_placeholders=self._placeholders,
         )
 
     async def async_step_reconfigure(
@@ -177,15 +205,59 @@ class ExtronConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             info = await self._probe(user_input, errors)
             if info is not None:
-                await self.async_set_unique_id(info.get("unit_name") or entry.unique_id)
-                self._abort_if_unique_id_mismatch(reason="different_unit")
-                return self.async_update_reload_and_abort(
-                    entry, data_updates=self._entry_data(user_input, info)
-                )
+                expected = entry.data.get(CONF_KIND) or ""
+                found = info.get("kind") or ""
+                if expected != found:
+                    errors["base"] = "wrong_type"
+                    self._placeholders["expected"] = kind_label(expected)
+                    self._placeholders["found"] = kind_label(found)
+                    self._placeholders["reason"] = _model_name(info)
+                elif (name := info.get("unit_name")) and entry.unique_id and name != entry.unique_id:
+                    if (info.get("inputs"), info.get("outputs")) != (
+                        entry.data.get(CONF_INPUTS),
+                        entry.data.get(CONF_OUTPUTS),
+                    ):
+                        errors["base"] = "different_model"
+                        self._placeholders["expected"] = str(entry.data.get(CONF_MODEL_NAME, ""))
+                        self._placeholders["found"] = _model_name(info)
+                    else:
+                        # Same type and size, different name: ask whether it is the same unit.
+                        self._pending = (dict(user_input), info)
+                        return await self.async_step_confirm_same_unit()
+                else:
+                    return self.async_update_reload_and_abort(
+                        entry, data_updates=self._entry_data(user_input, info)
+                    )
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self._schema(user_input or entry.data, with_name=False),
             errors=errors,
+            description_placeholders=self._placeholders,
+        )
+
+    async def async_step_confirm_same_unit(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """The unit's name differs from the one stored: let the user say whether it is the same unit."""
+        entry = self._get_reconfigure_entry()
+        user, info = self._pending
+        new_name = str(info.get("unit_name"))
+        if user_input is not None:
+            if user_input.get("same_unit"):
+                return self.async_update_reload_and_abort(
+                    entry,
+                    unique_id=new_name,
+                    data_updates=self._entry_data(user, info),
+                )
+            return await self.async_step_reconfigure()
+        return self.async_show_form(
+            step_id="confirm_same_unit",
+            data_schema=vol.Schema({vol.Required("same_unit", default=False): BooleanSelector()}),
+            description_placeholders={
+                "old_name": str(entry.unique_id),
+                "new_name": new_name,
+                "model": _model_name(info),
+            },
         )
 
     async def async_step_reauth(
@@ -242,100 +314,207 @@ def _parse_names(text: str, defaults: list[str]) -> tuple[list[str], str | None]
 
 
 class ExtronOptionsFlow(OptionsFlow):
-    """Edit the names and the refresh interval."""
+    """Configure: a menu that stays open. Every screen saves as you go and returns to the menu."""
 
-    async def _scaler_step(
-        self, entry: ConfigEntry, user_input: dict[str, Any] | None
-    ) -> ConfigFlowResult:
-        """The IN1508 has no names to edit: only the refresh interval."""
-        if user_input is not None:
-            return self.async_create_entry(
-                data={
-                    **entry.options,
-                    CONF_REFRESH_SECONDS: int(user_input[CONF_REFRESH_SECONDS]),
-                }
-            )
-        schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_REFRESH_SECONDS, default=refresh_seconds(entry.options)
-                ): NumberSelector(
-                    NumberSelectorConfig(
-                        min=MIN_REFRESH,
-                        max=MAX_REFRESH,
-                        step=1,
-                        mode=NumberSelectorMode.BOX,
-                    )
-                )
-            }
+    def __init__(self) -> None:
+        """Initialise."""
+        self._result = "Nothing changed yet."
+        self._slot = 0
+        self._options: dict[str, Any] | None = None
+
+    # -- helpers
+    @property
+    def _opts(self) -> dict[str, Any]:
+        if self._options is None:
+            self._options = dict(self.config_entry.options)
+        return self._options
+
+    def _is_scaler(self) -> bool:
+        return isinstance(getattr(self.config_entry, "runtime_data", None), ScalerData)
+
+    def _save(self) -> None:
+        """Save what has been changed so far (the reload waits until Configure closes)."""
+        begin_deferred_reload(self.hass, self.config_entry)
+        self.hass.config_entries.async_update_entry(self.config_entry, options=dict(self._opts))
+
+    @callback
+    def async_remove(self) -> None:
+        """Configure closed (Finish or the cross): reload once if anything was saved."""
+        end_deferred_reload(self.hass, self.config_entry)
+
+    def _back_field(self) -> dict[Any, Any]:
+        return {vol.Optional("back", default=False): BooleanSelector()}
+
+    def _menu(self) -> ConfigFlowResult:
+        options = ["settings", "about", "finish"] if self._is_scaler() else [
+            "names",
+            "presets",
+            "settings",
+            "about",
+            "finish",
+        ]
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=options,
+            description_placeholders={"result": self._result},
         )
-        return self.async_show_form(step_id="init", data_schema=schema)
 
-    async def async_step_init(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Show every name, one per line."""
-        entry = self.config_entry
-        data: ExtronData | ScalerData | None = getattr(entry, "runtime_data", None)
-        if data is None:
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """The menu."""
+        if getattr(self.config_entry, "runtime_data", None) is None:
             return self.async_abort(reason="unit_unavailable")
-        if isinstance(data, ScalerData):
-            return await self._scaler_step(entry, user_input)
-        specs = (
-            (CONF_INPUT_NAMES, data.in_video, [f"{n} Video" for n in data.in_base]),
-            (
-                CONF_AUDIO_INPUT_NAMES,
-                data.in_audio,
-                [f"{n} Audio" for n in data.in_base],
-            ),
-            (CONF_OUTPUT_NAMES, data.out_video, [f"{n} Video" for n in data.out_base]),
-            (
-                CONF_AUDIO_OUTPUT_NAMES,
-                data.out_audio,
-                [f"{n} Audio" for n in data.out_base],
-            ),
+        begin_deferred_reload(self.hass, self.config_entry)
+        return self._menu()
+
+    async def async_step_finish(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Close Configure (everything was saved as you went)."""
+        return self.async_create_entry(data=dict(self._opts))
+
+    # -- names
+    def _name_specs(self, data: ExtronData) -> tuple[tuple[str, list[str]], ...]:
+        return (
+            (CONF_INPUT_NAMES, [f"{n} Video" for n in data.in_base]),
+            (CONF_AUDIO_INPUT_NAMES, [f"{n} Audio" for n in data.in_base]),
+            (CONF_OUTPUT_NAMES, [f"{n} Video" for n in data.out_base]),
+            (CONF_AUDIO_OUTPUT_NAMES, [f"{n} Audio" for n in data.out_base]),
         )
+
+    def _current_names(self, key: str, defaults: list[str]) -> list[str]:
+        saved = list(self._opts.get(key) or [])
+        saved += [""] * (len(defaults) - len(saved))
+        return [s or d for s, d in zip(saved, defaults, strict=False)]
+
+    async def async_step_names(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Show every name, one per line."""
+        data = self.config_entry.runtime_data
+        specs = self._name_specs(data)
         errors: dict[str, str] = {}
         if user_input is not None:
-            saved = {**entry.options}
-            for key, _current, defaults in specs:
+            if user_input.get("back"):
+                self._result = "Names: left as they were."
+                return self._menu()
+            parsed: dict[str, list[str]] = {}
+            for key, defaults in specs:
                 names, error = _parse_names(user_input[key], defaults)
                 if error:
                     errors[key] = error
                 else:
-                    saved[key] = [
-                        n if n != d else ""
-                        for n, d in zip(names, defaults, strict=True)
-                    ]
+                    parsed[key] = [n if n != d else "" for n, d in zip(names, defaults, strict=True)]
             if not errors:
-                saved[CONF_REFRESH_SECONDS] = int(user_input[CONF_REFRESH_SECONDS])
-                saved[CONF_SHOW_ADVANCED] = bool(user_input[CONF_SHOW_ADVANCED])
-                return self.async_create_entry(data=saved)
+                self._opts.update(parsed)
+                self._save()
+                self._result = "Names saved."
+                return self._menu()
         typed = user_input or {}
         multiline = TextSelector(TextSelectorConfig(multiline=True))
         fields: dict[Any, Any] = {}
-        for key, current, _defaults in specs:
-            fields[vol.Required(key, default=typed.get(key, "\n".join(current)))] = (
-                multiline
+        for key, defaults in specs:
+            fields[
+                vol.Required(key, default=typed.get(key, "\n".join(self._current_names(key, defaults))))
+            ] = multiline
+        fields.update(self._back_field())
+        return self.async_show_form(step_id="names", data_schema=vol.Schema(fields), errors=errors)
+
+    # -- presets
+    async def async_step_presets(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Pick a preset to describe."""
+        data = self.config_entry.runtime_data
+        client = data.client
+        if user_input is not None:
+            if user_input.get("back"):
+                return self._menu()
+            self._slot = int(user_input["slot"])
+            return await self.async_step_preset_edit()
+        descriptions = parse_descriptions(self._opts.get(CONF_PRESET_DESCRIPTIONS), client.preset_count)
+        options = []
+        for slot in range(1, client.preset_count + 1):
+            info = client.presets.get(slot)
+            saved = None if info is None else info.saved
+            options.append(
+                SelectOptionDict(value=str(slot), label=slot_label(slot, saved, descriptions.get(slot)))
             )
-        fields[
-            vol.Required(
-                CONF_REFRESH_SECONDS,
-                default=typed.get(CONF_REFRESH_SECONDS, refresh_seconds(entry.options)),
-            )
-        ] = NumberSelector(
-            NumberSelectorConfig(
-                min=MIN_REFRESH, max=MAX_REFRESH, step=1, mode=NumberSelectorMode.BOX
-            )
-        )
-        fields[
-            vol.Required(
-                CONF_SHOW_ADVANCED,
-                default=typed.get(
-                    CONF_SHOW_ADVANCED, bool(entry.options.get(CONF_SHOW_ADVANCED))
+        if not options:
+            self._result = "This unit has no presets."
+            return self._menu()
+        schema = vol.Schema(
+            {
+                vol.Required("slot", default=options[0]["value"]): SelectSelector(
+                    SelectSelectorConfig(options=options)
                 ),
-            )
-        ] = BooleanSelector()
+                **self._back_field(),
+            }
+        )
+        return self.async_show_form(step_id="presets", data_schema=schema)
+
+    async def async_step_preset_edit(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Describe one preset (empty text forgets the description)."""
+        client = self.config_entry.runtime_data.client
+        descriptions = parse_descriptions(self._opts.get(CONF_PRESET_DESCRIPTIONS), client.preset_count)
+        errors: dict[str, str] = {}
+        if user_input is not None and "description" in user_input:
+            if user_input.get("back"):
+                return await self.async_step_presets()
+            text = str(user_input["description"]).strip()
+            if not text:
+                descriptions.pop(self._slot, None)
+                done = f"Description of preset {self._slot} removed."
+            else:
+                error = validate_description(text, self._slot, descriptions)
+                if error:
+                    errors["description"] = error
+                else:
+                    descriptions[self._slot] = text
+                    done = f"Preset {self._slot} described as \"{text}\"."
+            if not errors:
+                self._opts[CONF_PRESET_DESCRIPTIONS] = serialise_descriptions(descriptions)
+                self._save()
+                self._result = done
+                return await self.async_step_presets()
+        schema = vol.Schema(
+            {
+                vol.Optional("description", default=descriptions.get(self._slot, "")): TextSelector(),
+                **self._back_field(),
+            }
+        )
         return self.async_show_form(
-            step_id="init", data_schema=vol.Schema(fields), errors=errors
+            step_id="preset_edit",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={"slot": str(self._slot)},
+        )
+
+    # -- settings
+    async def async_step_settings(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Refresh interval and (matrix switchers) the advanced controls."""
+        if user_input is not None:
+            if user_input.get("back"):
+                return self._menu()
+            self._opts[CONF_REFRESH_SECONDS] = int(user_input[CONF_REFRESH_SECONDS])
+            if not self._is_scaler():
+                self._opts[CONF_SHOW_ADVANCED] = bool(user_input[CONF_SHOW_ADVANCED])
+            self._save()
+            self._result = "Settings saved."
+            return self._menu()
+        fields: dict[Any, Any] = {
+            vol.Required(CONF_REFRESH_SECONDS, default=refresh_seconds(self._opts)): NumberSelector(
+                NumberSelectorConfig(min=MIN_REFRESH, max=MAX_REFRESH, step=1, mode=NumberSelectorMode.BOX)
+            )
+        }
+        if not self._is_scaler():
+            fields[vol.Required(CONF_SHOW_ADVANCED, default=bool(self._opts.get(CONF_SHOW_ADVANCED)))] = (
+                BooleanSelector()
+            )
+        fields.update(self._back_field())
+        return self.async_show_form(step_id="settings", data_schema=vol.Schema(fields))
+
+    # -- about
+    async def async_step_about(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Notes about this model."""
+        if user_input is not None:
+            return self._menu()
+        notes = model_notes(self.config_entry.data.get(CONF_KIND))
+        return self.async_show_form(
+            step_id="about",
+            data_schema=vol.Schema({}),
+            description_placeholders={"notes": notes},
         )

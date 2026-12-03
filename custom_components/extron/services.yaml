@@ -26,3 +26,98 @@ route:
               value: video
             - label: Audio only
               value: audio
+
+recall_preset:
+  target:
+    entity:
+      integration: extron
+      domain: media_player
+  fields:
+    preset:
+      required: true
+      example: "3"
+      selector:
+        text:
+
+store_preset:
+  target:
+    entity:
+      integration: extron
+      domain: media_player
+  fields:
+    preset:
+      required: true
+      example: "3"
+      selector:
+        text:
+    confirm_overwrite:
+      default: false
+      selector:
+        boolean:
+
+set_volume:
+  target:
+    entity:
+      integration: extron
+      domain: media_player
+  fields:
+    outputs:
+      required: true
+      example: '["Lounge"]'
+      selector:
+        text:
+          multiple: true
+    volume:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 64
+          mode: box
+
+set_input_level:
+  target:
+    entity:
+      integration: extron
+      domain: media_player
+  fields:
+    input:
+      required: true
+      example: "Blu-ray"
+      selector:
+        text:
+    level:
+      required: true
+      selector:
+        number:
+          min: -18
+          max: 24
+          mode: box
+
+set_mute:
+  target:
+    entity:
+      integration: extron
+      domain: media_player
+  fields:
+    outputs:
+      required: true
+      example: '["Lounge"]'
+      selector:
+        text:
+          multiple: true
+    muted:
+      required: true
+      selector:
+        boolean:
+    mode:
+      default: audio
+      selector:
+        select:
+          options:
+            - label: Video and audio
+              value: both
+            - label: Video only
+              value: video
+            - label: Audio only
+              value: audio
