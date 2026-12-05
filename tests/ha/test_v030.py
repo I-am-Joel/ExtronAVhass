@@ -294,14 +294,14 @@ async def test_dsc_status_sensor(hass: HomeAssistant) -> None:
 
 
 def test_card_and_manifest() -> None:
-    """The card ships with the integration under its own name; the manifest says 0.3.0."""
+    """The card ships with the integration under its own name; the manifest says 0.3.1."""
     card = (PACKAGE / "www" / "extronav-matrix-panel-card.js").read_text()
     assert 'const CARD_TYPE = "extronav-matrix-panel-card";' in card
     assert 'callService("extron"' in card and "kramer" not in card.lower()
     assert "I/O MODE" in card and "Show volume settings panel" in card
     assert (PACKAGE / "www" / "FONT-LICENCES.md").read_text().count("Barlow") >= 2
     manifest = json.loads((PACKAGE / "manifest.json").read_text())
-    assert manifest["version"] == "0.3.0" and "http" in manifest["after_dependencies"]
+    assert manifest["version"] == "0.3.1" and "http" in manifest["after_dependencies"]
 
 
 async def test_card_is_served_once(hass: HomeAssistant) -> None:
@@ -316,7 +316,7 @@ async def test_card_is_served_once(hass: HomeAssistant) -> None:
         await card.async_register_card(hass)
         await card.async_register_card(hass)
     hass.http.async_register_static_paths.assert_awaited_once()
-    assert add.call_count == 1 and "extronav-matrix-panel-card.js?v=0.3.0" in add.call_args.args[1]
+    assert add.call_count == 1 and "extronav-matrix-panel-card.js?v=0.3.1" in add.call_args.args[1]
 
 
 # -- the read buffer ----------------------------------------------------------------------------

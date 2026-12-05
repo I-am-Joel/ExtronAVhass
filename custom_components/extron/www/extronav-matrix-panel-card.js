@@ -7,7 +7,7 @@
  * Not written by, or endorsed by, Extron Electronics. MIT licence. Fonts: SIL Open Font Licence (see FONT-LICENCES.md).
  */
 
-const CARD_VERSION = "0.1.0";
+const CARD_VERSION = "0.2.0";
 const MSG_NOT_FOUND = "Selected sensor not found. Check that you are using the correct Extron status sensor.";
 const MSG_UNAVAILABLE = "Sensor unavailable. Check that the device and the Extron integration are online.";
 const MSG_WRONG = "Selected sensor is incorrect. The Status sensor of an Extron matrix switcher must be selected.";
@@ -17,6 +17,7 @@ const USER_SLOTS = 6;
 const DEFAULT_COLORS = { video: "#56b4e9", audio: "#e69f00", together: "#009e73" };
 const DEFAULT_SEGMENT = "#ff2a24";
 const PER_ROW = [2, 4, 8, 16, 32];
+const DEFAULT_UNIT = "#343a44";
 const VOLUME_STEP = 2;
 const LEVEL_STEP = 1;
 const fmtDb = (n) => (n > 0 ? `+${n}` : `${n}`) + " DB";
@@ -129,7 +130,7 @@ const CSS = `
 }
 .wrap { container-type: inline-size; width: 100%; }
 .panel.ears { --side: 9cqw; }
-.ear { display: none; position: absolute; top: 0; bottom: 0; width: 4.4cqw; background: linear-gradient(90deg, #3d434e, #30353e); }
+.ear { display: none; position: absolute; top: 0; bottom: 0; width: 4.4cqw; background: linear-gradient(90deg, var(--ear-a, #3d434e), var(--ear-b, #30353e)); }
 .panel.ears .ear { display: block; }
 .panel.ears .screw { display: none; }
 .ear.l { left: 0; border-right: .2cqw solid var(--panel-edge); border-radius: .5cqw 0 0 .5cqw; }
@@ -216,6 +217,7 @@ const CSS = `
   min-height: 0; margin-bottom: .9cqw; padding: .45cqw 0 .35cqw; border-radius: .3cqw; box-shadow: 0 .15cqw .3cqw rgba(0,0,0,.35); }
 .hdr::before, .hdr::after { content: none; }
 .fn.two { grid-template-columns: repeat(3, 1fr); }
+@media (prefers-reduced-motion: reduce) { .key.flash { outline: .25cqw dashed rgba(255, 255, 255, .85); outline-offset: .3cqw; } }
 
 .err { padding: 12px 16px; font: 14px/1.4 system-ui, sans-serif; color: #b3261e; }
 `;
@@ -252,6 +254,7 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
     this._held = false;
     this._locked = false;
     this._layers = { video: true, audio: true }; // I/O MODE: which layers a press changes
+    this._outSet = new Set(); // the outputs picked for the input chosen first
     this._levelIn = null; // the input chosen (with no output selected) for INPUT LEVEL
   }
 
@@ -288,6 +291,7 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
       ...config,
       buttons_per_row: perRow,
       rack_ears: config.rack_ears !== false,
+      unit_color: /^#[0-9a-f]{6}$/i.test(String(config.unit_color || "")) ? String(config.unit_color) : "",
       inputs_first: config.inputs_first !== false,
       show_volume: config.show_volume !== false,
       volume_step: Number(config.volume_step) >= 1 && Number(config.volume_step) <= 16 ? Math.round(Number(config.volume_step)) : VOLUME_STEP,
@@ -519,7 +523,7 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
       levelItems.push(small("vol", "lup", "LVL +", 'data-long="Input level up" style="--glow:#fff"'));
     }
     const single = u.outputs === 1; // a straight switch: no outputs to choose, so no OUTPUT section
-    const needsTake = users.some((i) => c.user_buttons[i].enforce_take);
+    const needsTake = !single || users.some((i) => c.user_buttons[i].enforce_take);
     const fnItems = [];
     if (c.show_function) {
       if (u.slots > 0) {
@@ -570,8 +574,9 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
       (c.show_window ? '<div class="lcd" id="lcd" role="status" aria-live="polite"><div class="view"><span class="msg"></span></div></div>' : "") +
       (modeItems.length ? group("I/O MODE", modeItems) : "") +
       (fnItems.length ? group("FUNCTION", fnItems) : "") +
-      (volItems.length ? group("OUTPUT VOLUME", volItems) : "") +
-      (levelItems.length ? group("INPUT LEVEL", levelItems) : "") +
+      (!single && c.inputs_first
+        ? (levelItems.length ? group("INPUT LEVEL", levelItems) : "") + (volItems.length ? group("OUTPUT VOLUME", volItems) : "")
+        : (volItems.length ? group("OUTPUT VOLUME", volItems) : "") + (levelItems.length ? group("INPUT LEVEL", levelItems) : "")) +
       (userItems.length ? `<div><div class="hdr" id="userhdr">${esc(c.user_heading || " ")}</div><div class="fn">${userItems.join("")}</div></div>` : "") +
       "</div>" +
       '<div class="right">' +
@@ -679,6 +684,17 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
     panel.style.setProperty("--audio", c.colors.audio);
     panel.style.setProperty("--together", c.colors.together);
     panel.style.setProperty("--led", c.segment_color);
+    const unitVars = c.unit_color
+      ? {
+          "--panel-top": c.unit_color,
+          "--panel-bottom": `color-mix(in srgb, ${c.unit_color} 77%, #000)`,
+          "--panel-edge": `color-mix(in srgb, ${c.unit_color} 35%, #000)`,
+          "--ear-a": `color-mix(in srgb, ${c.unit_color} 94%, #fff)`,
+          "--ear-b": `color-mix(in srgb, ${c.unit_color} 92%, #000)`,
+        }
+      : {};
+    ["--panel-top", "--panel-bottom", "--panel-edge", "--ear-a", "--ear-b"].forEach((k) =>
+      unitVars[k] ? panel.style.setProperty(k, unitVars[k]) : panel.style.removeProperty(k));
     panel.classList.toggle("locked", this._locked);
     panel.classList.toggle("offline", !online);
     if (e.offmsg) {
@@ -702,13 +718,17 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
     if (layer === "both" && sel !== null && sel > 0 && src > 0 && this._routeOf(u, "audio", sel - 1) !== src) inGlow = "var(--video)";
     const flashing = this._pendingOut && !single && !this._reduced();
     const rclHint = this._rclHint(u);
+    const inFirst = online && !single && this._inputFirst(u); // an input was pressed first: outputs flash to be picked
+    const outFirst = online && !single && !this._fn && this._pendingOut && this._sel !== null; // an output waits for an input
 
     e.out.forEach((btn, i) => {
       const nm = this._name(u, layer, "out", i);
       btn.querySelector(".lab").textContent = nm.short;
       btn.title = nm.long;
-      const lit = sel !== null && (sel === 0 || sel === i + 1);
+      const picked = inFirst && this._outSet.has(i + 1);
+      const lit = picked || (sel !== null && (sel === 0 || sel === i + 1));
       btn.classList.toggle("lit", lit);
+      btn.classList.toggle("flash", inFirst && !picked);
       btn.style.setProperty("--glow", glow);
       btn.setAttribute("aria-label", `Output ${i + 1}, ${nm.long}${lit ? ", selected" : ""}`);
       btn.setAttribute("aria-pressed", lit ? "true" : "false");
@@ -749,8 +769,8 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
       btn.title = btn.dataset.long;
     });
     const fnLit = {
-      sto: this._fn === "sto", rcl: this._fn === "rcl", lock: this._locked, all: sel === 0,
-      off: false, take: !!(this._presetPick || this._userPending !== null),
+      sto: this._fn === "sto", rcl: this._fn === "rcl", lock: this._locked, all: sel === 0 || (inFirst && this._outSet.size === u.outputs),
+      off: false, take: !!(this._presetPick || this._userPending !== null || (inFirst && this._outSet.size > 0)),
     };
     Object.entries(e.fn).forEach(([k, btn]) => {
       btn.classList.toggle("lit", !!fnLit[k]);
@@ -758,7 +778,9 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
       btn.setAttribute("aria-pressed", fnLit[k] ? "true" : "false");
       btn.title = btn.dataset.long;
     });
+    if (e.fn.all) e.fn.all.classList.toggle("flash", inFirst && this._outSet.size < u.outputs);
     Object.entries(e.vol).forEach(([k, btn]) => {
+      btn.classList.toggle("flash", k === "ldn" || k === "lup" ? inFirst : outFirst);
       btn.classList.toggle("lit", k === "mute" && online && this._targetMuted(u));
       btn.setAttribute("aria-label", btn.dataset.long);
       btn.title = btn.dataset.long;
@@ -787,7 +809,7 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
   /* ------------------------------------------------ the status window */
 
   _showIdle(u) {
-    const text = upper(this._idleText(u || this._unit()));
+    const text = upper((this._online() && !this._locked && this._waitPrompt()) || this._idleText(u || this._unit()));
     if (text === this._msgText && !this._msgFixed) return;
     this._show(text, 0, false, true);
   }
@@ -881,6 +903,7 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
 
   _cancelAll() {
     this._sel = null;
+    this._outSet = new Set();
     this._levelIn = null;
     this._pendingOut = false;
     this._fn = null;
@@ -925,7 +948,7 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
 
   /* Anything the card is holding while it waits for the next press: an output choice, STO/RCL, TAKE. */
   _isWaiting() {
-    return this._pendingOut || !!this._fn || this._presetPick !== null || this._userPending !== null;
+    return this._pendingOut || this._levelIn !== null || !!this._fn || this._presetPick !== null || this._userPending !== null;
   }
 
   /* Start, restart or stop the timer that cancels a waiting action. */
@@ -968,37 +991,95 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
     return new Set([...out].filter((b) => b >= 1 && b <= u.inputs));
   }
 
+  /* What the status window asks for while the card waits: an input for the chosen output, or outputs for the chosen input. */
+  _waitPrompt() {
+    const u = this._unit();
+    const more = u.volume && this._config.show_volume;
+    if (this._levelIn !== null && this._sel === null) {
+      const n = pad2(this._levelIn);
+      const outs = Array.from(this._outSet).sort((a, b) => a - b);
+      if (!outs.length) return `INPUT ${n} > SELECT OUTPUTS${more ? " OR CHANGE LEVEL" : ""}`;
+      const where = outs.length === u.outputs ? "ALL OUTPUTS" : `OUTPUT${outs.length > 1 ? "S" : ""} ${outs.map(pad2).join(" ")}`;
+      return `INPUT ${n} > ${where}. PRESS TAKE`;
+    }
+    if (this._pendingOut && this._sel !== null) {
+      const where = this._sel === 0 ? "ALL OUTPUTS" : `OUTPUT ${pad2(this._sel)}`;
+      return `${where} < SELECT INPUT${more ? " OR CHANGE VOL" : ""}`;
+    }
+    return null;
+  }
+
+  /* An input was pressed first and is waiting for outputs: the output buttons add to or take out of its choice. */
+  _inputFirst(u) {
+    return u.outputs > 1 && this._levelIn !== null && this._sel === null && !this._fn;
+  }
+
   _pressOutput(n) {
+    const u = this._unit();
+    if (this._inputFirst(u)) {
+      const picked = new Set(this._outSet);
+      if (picked.has(n)) picked.delete(n);
+      else picked.add(n);
+      this._outSet = picked;
+      this._show(this._waitPrompt(), 0);
+      return;
+    }
+    // The same output pressed again, while it waits for an input: that ends the choice.
+    if (this._sel === n && this._pendingOut && !this._fn) {
+      this._cancelAll();
+      this._show("DONE", 4000);
+      return;
+    }
     this._fn = null;
     this._cancelEntry();
     this._presetPick = null;
     this._userPending = null;
     this._levelIn = null;
+    this._outSet = new Set();
     this._sel = n;
     this._pendingOut = true;
-    this._show(`OUTPUT ${pad2(n)} < SELECT INPUT`, 0);
+    this._show(this._waitPrompt(), 0);
   }
 
   async _pressInput(u, n) {
     this._userPending = null;
     if (this._fn) return this._enterPreset(u, n);
     const single = u.outputs === 1;
-    const target = single ? 1 : this._sel;
-    if (target === null) {
-      // No output chosen: the input is picked for INPUT LEVEL instead.
-      if (u.volume && this._config.show_volume) {
-        this._levelIn = n;
-        const now = Number(u.levels[n - 1]);
-        this._show(Number.isFinite(now) ? `INPUT ${pad2(n)} LEVEL ${fmtDb(now)}` : `INPUT ${pad2(n)} < ADJUST LEVEL`, 4000);
+    if (!single && this._sel === null) {
+      // Input first: choose the outputs it goes to (TAKE confirms) or adjust its level.
+      if (this._levelIn === n) {
+        this._cancelAll();
+        this._show("CANCELLED", 4000);
+        return;
       }
+      this._levelIn = n;
+      this._outSet = new Set();
+      this._show(this._waitPrompt(), 0);
       return;
     }
+    const target = single ? 1 : this._sel;
     const layer = this._layer(u);
     const outputs = target === 0 ? ["all"] : [String(target)];
     const sent = { input: String(n), outputs, mode: layer };
     this._pendingOut = false;
+    if (!single) this._sel = null; // choosing the input ends an output-first choice
     await this._call("route", sent);
     const where = single ? "OUTPUT" : target === 0 ? "ALL OUTPUTS" : `OUTPUT ${pad2(target)}`;
+    this._show(`INPUT ${pad2(n)} > ${where}`, 4000);
+  }
+
+  /* TAKE after an input was pressed first: send the route to the outputs chosen. */
+  async _takeRoute(u) {
+    const n = this._levelIn;
+    const outs = Array.from(this._outSet).sort((a, b) => a - b);
+    this._cancelAll();
+    if (!outs.length) {
+      this._show("DONE", 4000);
+      return;
+    }
+    const all = outs.length === u.outputs;
+    const where = all ? "ALL OUTPUTS" : `OUTPUT${outs.length > 1 ? "S" : ""} ${outs.map(pad2).join(" ")}`;
+    await this._call("route", { input: String(n), outputs: all ? ["all"] : outs.map(String), mode: this._layer(u) });
     this._show(`INPUT ${pad2(n)} > ${where}`, 4000);
   }
 
@@ -1068,6 +1149,12 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
 
   async _pressFn(u, k) {
     if (k === "all") {
+      if (this._inputFirst(u)) {
+        // An input was pressed first: ALL picks every output (again, none).
+        this._outSet = this._outSet.size === u.outputs ? new Set() : new Set(Array.from({ length: u.outputs }, (_, i) => i + 1));
+        this._show(this._waitPrompt(), 0);
+        return;
+      }
       if (this._sel === 0 && this._pendingOut) {
         this._cancelAll();
         this._show("CANCELLED", 4000);
@@ -1077,9 +1164,11 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
       this._cancelEntry();
       this._presetPick = null;
       this._userPending = null;
+      this._levelIn = null;
+      this._outSet = new Set();
       this._sel = 0;
       this._pendingOut = true;
-      this._show("ALL OUTPUTS < SELECT INPUT", 0);
+      this._show(this._waitPrompt(), 0);
     } else if (k === "off") {
       this._userPending = null;
       const single = u.outputs === 1;
@@ -1093,9 +1182,12 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
         outputs: all ? ["all"] : [String(out)],
         mode: this._layer(u),
       });
+      if (!single) this._sel = null; // OFF ends an output-first choice, like choosing an input
       this._show(all ? "ALL OUTPUTS OFF" : single ? "OUTPUT OFF" : `OUTPUT ${pad2(out)} OFF`, 4000);
     } else if (k === "sto" || k === "rcl") {
       this._userPending = null;
+      this._levelIn = null;
+      this._outSet = new Set();
       this._pendingOut = false;
       this._presetPick = null;
       this._cancelEntry();
@@ -1112,7 +1204,12 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
       this._fn = k;
       this._showEntry();
     } else if (k === "take") {
-      if (this._fn === "sto" && this._presetPick) await this._store(u);
+      if (this._inputFirst(u)) await this._takeRoute(u);
+      else if (u.outputs > 1 && this._pendingOut && this._sel !== null && !this._fn) {
+        // An output was pressed first: TAKE ends its choice, so it stops waiting for an input.
+        this._cancelAll();
+        this._show("DONE", 4000);
+      } else if (this._fn === "sto" && this._presetPick) await this._store(u);
       else if (this._userPending !== null) {
         const i = this._userPending;
         this._userPending = null;
@@ -1216,6 +1313,7 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
 
   _cancelAllKeepUser() {
     this._sel = null;
+    this._outSet = new Set();
     this._levelIn = null;
     this._pendingOut = false;
     this._fn = null;
@@ -1442,8 +1540,9 @@ class ExtronAvMatrixPanelCardEditor extends HTMLElement {
           h("option", { value: String(n), text: String(n), selected: Number(c.buttons_per_row) === n }))))));
     if (!single) {
       box.appendChild(this._check("Display input row above output row", ["inputs_first"], c.inputs_first !== false));
-      box.appendChild(h("p", { class: "note", text: "On (the Extron way) puts the input row on top and the output row underneath. Off puts the output row on top." }));
     }
+    box.appendChild(this._field("Unit colour",
+      h("input", { type: "color", value: c.unit_color || DEFAULT_UNIT, oninput: (e) => this._set(["unit_color"], e.target.value) })));
     box.appendChild(this._check("Rack-mount ears", ["rack_ears"], c.rack_ears !== false));
     box.appendChild(this._check("Status window", ["show_window"], c.show_window !== false));
     if (!single) {
@@ -1455,6 +1554,14 @@ class ExtronAvMatrixPanelCardEditor extends HTMLElement {
       box.appendChild(this._check("I/O MODE buttons", ["show_mode"], c.show_mode !== false));
       box.appendChild(h("p", { class: "note", text: "VIDEO and AUDIO are two switches (both lit changes both). While hidden, a press always changes video and audio together." }));
     }
+    box.appendChild(this._check("Function buttons", ["show_function"], c.show_function !== false));
+    box.appendChild(h("p", { class: "note",
+      text: "Function buttons are STO, RCL, LOCK, ALL, OFF and TAKE. When they are hidden, presets, OFF and the card lock cannot be used from the card. TAKE is still shown when a custom button needs it, and on a unit with several outputs, where it confirms routing from an input." }));
+    box.appendChild(this._check("LOCK button", ["lock_button"], c.lock_button !== false));
+    box.appendChild(this._field("Lock button hold time (1-10 seconds)",
+      h("input", { type: "number", min: "1", max: "10", step: "1", value: c.lock_hold_time || 3,
+        onchange: (e) => this._set(["lock_hold_time"], Number(e.target.value) || 3) }),
+      "How long LOCK must be held to lock or unlock the panel. It affects only the LOCK button."));
     if ((a.features || {}).volume) {
       box.appendChild(this._check("Show volume settings panel", ["show_volume"], c.show_volume !== false));
       box.appendChild(h("p", { class: "note", text: "OUTPUT VOLUME (VOL -, VOL +, MUTE) acts on the chosen output, or on every output after ALL. INPUT LEVEL (LVL -, LVL +) acts on the input pressed first, with no output chosen." }));
@@ -1467,14 +1574,6 @@ class ExtronAvMatrixPanelCardEditor extends HTMLElement {
           onchange: (e) => this._set(["level_step"], Math.max(1, Math.min(8, Math.round(Number(e.target.value)) || LEVEL_STEP))) }),
         "Input level runs -18 to +24 dB. Default 1."));
     }
-    box.appendChild(this._check("Function buttons", ["show_function"], c.show_function !== false));
-    box.appendChild(h("p", { class: "note",
-      text: "Function buttons are STO, RCL, LOCK, ALL, OFF and TAKE. When they are hidden, presets, OFF and the card lock cannot be used from the card. TAKE is still shown if a custom button needs it." }));
-    box.appendChild(this._check("LOCK button", ["lock_button"], c.lock_button !== false));
-    box.appendChild(this._field("Lock button hold time (1-10 seconds)",
-      h("input", { type: "number", min: "1", max: "10", step: "1", value: c.lock_hold_time || 3,
-        onchange: (e) => this._set(["lock_hold_time"], Number(e.target.value) || 3) }),
-      "How long LOCK must be held to lock or unlock the panel. It affects only the LOCK button."));
     box.appendChild(this._field("Cancel waiting actions after (seconds)",
       h("input", { type: "number", min: "3", max: "60", step: "1", value: c.cancel_after || 10,
         onchange: (e) => this._set(["cancel_after"], Number(e.target.value) || 10) }),
