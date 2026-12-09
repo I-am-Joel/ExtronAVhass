@@ -51,7 +51,7 @@ async def async_setup_entry(
             enabled_by_default=True,
         )
     )
-    if client.audio_present:
+    if client.audio_present and client.has_levels:
         entities += _audio_reset_buttons(entry, client)
     if client.preset_count:
         entities.append(ExtronRefreshContentsButton(entry))

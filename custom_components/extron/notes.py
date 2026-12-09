@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .const import KIND_DSC301, KIND_IN1508
+from .const import KIND_DSC301, KIND_DXP, KIND_IN1508
 
 
 def _join(*lines: str) -> str:
@@ -40,8 +40,20 @@ MATRIX = _join(
 )
 
 
+DXP = _join(
+    "The default Ethernet port is 23; serial settings are 9600, 8 data bits, no parity, 1 stop bit, no flow control.",
+    "Tested as working on a DXP 88 HDMI, firmware V1.20.",
+    "The Home Assistant integration is the authority on EDID configurations; it manages user EDID slots 37–40 and may overwrite them after a warning if a slot is in use; it never writes to the 36 factory EDID files.",
+    "Some settings reach the unit's permanent memory only after a delay of up to about 6 minutes; after a power cut the integration re-applies the EDID choices and settings it manages.",
+    "A display in standby, unplugged or switched off at the mains still shows its last EDID on its output, so that output's EDID file stays unchanged.",
+    "Preset descriptions are kept in Home Assistant only, not written to the unit.",
+)
+
+
 def model_notes(kind: str | None) -> str:
     """Return the notes for a unit kind."""
+    if kind == KIND_DXP:
+        return DXP
     if kind == KIND_DSC301:
         return DSC301
     if kind == KIND_IN1508:

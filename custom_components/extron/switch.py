@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .dsc_entities import is_dsc301, setup_dsc_switches
+from .dxp_entities import dxp_switches, is_dxp
 from .entity import ExtronConfigEntry, ExtronEntity, is_scaler
 from .scaler_entities import setup_scaler_switches
 
@@ -30,6 +31,8 @@ async def async_setup_entry(
     entities: list[SwitchEntity] = [ExtronMuteAll(entry, video=v) for v in layers]
     for output in range(1, client.outputs + 1):
         entities.extend(ExtronMute(entry, output, video=v) for v in layers)
+    if is_dxp(entry):
+        entities.extend(dxp_switches(entry))
     async_add_entities(entities)
 
 

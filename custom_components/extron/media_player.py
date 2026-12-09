@@ -180,13 +180,19 @@ class ExtronAllOutputs(ExtronEntity, MediaPlayerEntity):
             )
         await self._call(self._client.async_save_preset(preset))
 
+    def _check_levels(self) -> None:
+        if not self._client.has_levels:
+            raise ServiceValidationError("This unit has no volume or input level controls")
+
     async def async_set_volume(self, **kwargs: Any) -> None:
         """Set the volume (0 to 64) of the named outputs (``extron.set_volume``)."""
+        self._check_levels()
         for output in self._output_numbers(kwargs["outputs"]):
             await self._call(self._client.async_set_volume(output, kwargs["volume"]))
 
     async def async_set_input_level(self, **kwargs: Any) -> None:
         """Set an input's audio level (-18 to +24 dB) (``extron.set_input_level``)."""
+        self._check_levels()
         number = self._input_number(kwargs["input"])
         if number == 0:
             raise ServiceValidationError("Choose an input")

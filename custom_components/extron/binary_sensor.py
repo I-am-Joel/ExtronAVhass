@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .dsc_entities import dsc_signal_sensors, is_dsc301
+from .dxp_entities import dxp_binary_sensors, is_dxp
 from .entity import ExtronConfigEntry, ExtronEntity
 
 
@@ -30,8 +31,11 @@ async def async_setup_entry(
         ("psu1", "Primary power supply"),
         ("psu2", "Secondary power supply"),
     ):
-        if key in client.status:
+        reports = getattr(client, "reports", None)
+        if reports("status", key) if reports else key in client.status:
             entities.append(ExtronSupply(entry, key, label))
+    if is_dxp(entry):
+        entities.extend(dxp_binary_sensors(entry))
     async_add_entities(entities)
 
 

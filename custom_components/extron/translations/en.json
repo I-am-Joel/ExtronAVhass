@@ -59,6 +59,7 @@
         "menu_options": {
           "names": "Names",
           "presets": "Preset descriptions",
+          "edid_profiles": "EDID profiles",
           "settings": "Settings",
           "about": "About this model",
           "finish": "Finish"
@@ -106,6 +107,10 @@
       "about": {
         "title": "Configure › About this model",
         "description": "{notes}\n\nSelect Submit to go back to the menu."
+      },
+      "edid_profiles": {
+        "title": "Configure › EDID profiles",
+        "description": "{profiles}\n\nProfiles are kept in Home Assistant only. Save one with the Save EDID profile action; a user slot is written by choosing a profile on its EDID slot control. Select Submit to go back to the menu."
       }
     },
     "error": {
@@ -212,6 +217,38 @@
         "mode": {
           "name": "Layers",
           "description": "Video, audio or both."
+        }
+      }
+    },
+    "save_edid_profile": {
+      "name": "Save EDID profile",
+      "description": "Save an EDID under a name. Give exactly one source: the display on an output, an EDID file number, or hex text. Choose any EDID control of the DXP.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "The name to save it under (up to 40 characters)."
+        },
+        "output": {
+          "name": "Display on output",
+          "description": "Save the EDID of the display connected to this output (the unit keeps it while the display is off)."
+        },
+        "file": {
+          "name": "EDID file",
+          "description": "Save the EDID in this file (1 to 40)."
+        },
+        "text": {
+          "name": "Hex text",
+          "description": "Paste the 256 bytes of an EDID as hex."
+        }
+      }
+    },
+    "delete_edid_profile": {
+      "name": "Delete EDID profile",
+      "description": "Forget a saved EDID profile. Nothing on the unit changes.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "The profile to forget."
         }
       }
     }

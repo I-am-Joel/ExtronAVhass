@@ -25,6 +25,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DST_OPTIONS, SOURCE_NONE
 from .dsc_entities import is_dsc301, setup_dsc_sensors
+from .dxp_entities import dxp_sensors, is_dxp
 from .entity import ExtronConfigEntry, ExtronEntity, is_scaler, preset_attributes
 from .protocol import parse_clock
 from .scaler_entities import setup_scaler_sensors
@@ -71,16 +72,14 @@ async def async_setup_entry(
     )
     for description in DESCRIPTIONS:
         present = (
-            description.key in client.status
-            if description.source == "status"
-            else description.key in client.info
-            if description.source == "info"
-            else description.key in client.banner
-            if description.source == "banner"
+            client.reports(description.source, description.key)
+            if description.source in ("status", "info", "banner")
             else True
         )
         if present:
             entities.append(ExtronDiagnosticSensor(entry, description))
+    if is_dxp(entry):
+        entities.extend(dxp_sensors(entry))
     async_add_entities(entities)
 
 

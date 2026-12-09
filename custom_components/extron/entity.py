@@ -38,6 +38,9 @@ class ExtronData:
     applied_options: dict = field(default_factory=dict)
     show_advanced: bool = False
     preset_descriptions: dict[int, str] = field(default_factory=dict)  # held in Home Assistant only
+    unit_store: Any = None  # what the unit last reported (see unit_store.py)
+    edid_store: Any = None  # saved EDID profiles (a DXP only)
+    started_offline: bool = False  # set up from the saved layout because the unit was not answering
 
 
 @dataclass
@@ -50,6 +53,8 @@ class ScalerData:
     read_only: bool = False
     show_advanced: bool = False
     applied_options: dict = field(default_factory=dict)
+    unit_store: Any = None
+    started_offline: bool = False
 
 
 type ExtronConfigEntry = ConfigEntry[ExtronData | ScalerData]
@@ -118,6 +123,14 @@ class ExtronEntity(Entity):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="read_only"
             )
+
+    async def async_save_edid_profile(self, **kwargs: Any) -> None:
+        """Only the DXP's EDID controls save profiles (they override this)."""
+        raise ServiceValidationError("Choose one of a DXP's EDID controls for this action")
+
+    async def async_delete_edid_profile(self, **kwargs: Any) -> None:
+        """Only the DXP's EDID controls delete profiles (they override this)."""
+        raise ServiceValidationError("Choose one of a DXP's EDID controls for this action")
 
     async def _call(self, coro: Awaitable[None]) -> None:
         """Run a client command, turning failures into Home Assistant errors."""

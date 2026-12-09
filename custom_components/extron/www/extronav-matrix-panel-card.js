@@ -7,7 +7,7 @@
  * Not written by, or endorsed by, Extron Electronics. MIT licence. Fonts: SIL Open Font Licence (see FONT-LICENCES.md).
  */
 
-const CARD_VERSION = "0.2.0";
+const CARD_VERSION = "0.2.1";
 const MSG_NOT_FOUND = "Selected sensor not found. Check that you are using the correct Extron status sensor.";
 const MSG_UNAVAILABLE = "Sensor unavailable. Check that the device and the Extron integration are online.";
 const MSG_WRONG = "Selected sensor is incorrect. The Status sensor of an Extron matrix switcher must be selected.";
@@ -1487,7 +1487,20 @@ class ExtronAvMatrixPanelCardEditor extends HTMLElement {
 
   _attrs() {
     const s = this._hass && this._config.entity && this._hass.states[this._config.entity];
-    return (s && s.attributes) || {};
+    const a = (s && s.attributes) || {};
+    if (a.features) return a;
+    // The unit is off (or the Status sensor has no features yet): use the layout this browser last saw, or, if there
+    // is none, show every option so that nothing the owner may want is hidden.
+    let keep = null;
+    try {
+      keep = JSON.parse(storageGet(`${CARD_TYPE}:last:${this._config.entity}`) || "null");
+    } catch (err) {
+      keep = null;
+    }
+    if (keep && Number(keep.inputs) > 0 && Number(keep.outputs) > 0) {
+      return { ...a, inputs: keep.inputs, outputs: keep.outputs, features: { audio: !!keep.audio, volume: !!keep.volume, modes: !!keep.modes } };
+    }
+    return { ...a, features: { audio: true, volume: true, modes: true } };
   }
 
   _field(label, input, note) {

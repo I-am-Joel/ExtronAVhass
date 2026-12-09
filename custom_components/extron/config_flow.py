@@ -48,12 +48,16 @@ from .const import (
     DEFAULT_PORT,
     DOMAIN,
     KIND_DSC301,
+    KIND_DXP,
     KIND_IN1508,
     MAX_REFRESH,
     MIN_REFRESH,
     SOURCE_MIXED,
     SOURCE_NONE,
 )
+from .dxp import model_name as dxp_model_name
+from .dxp_entities import profile_lines
+from .edid_store import async_get_store
 from .entity import ExtronData, ScalerData
 from .notes import model_notes
 from .presets import (
@@ -78,6 +82,8 @@ def _model_name(info: Mapping[str, Any]) -> str:
     part = info.get("part_number")
     if info.get("kind") in (KIND_IN1508, KIND_DSC301):
         return f"{product}" + (f" ({part})" if part else "")
+    if info.get("kind") == KIND_DXP:
+        return dxp_model_name(info["inputs"], info["outputs"], part)
     return f"{product} {info['inputs']}x{info['outputs']}" + (
         f" ({part})" if part else ""
     )
@@ -86,6 +92,7 @@ def _model_name(info: Mapping[str, Any]) -> str:
 KIND_LABELS = {
     KIND_IN1508: "IN1508 scaling switcher",
     KIND_DSC301: "DSC 301 HD scaler",
+    KIND_DXP: "DXP matrix",
 }
 
 
@@ -346,13 +353,12 @@ class ExtronOptionsFlow(OptionsFlow):
         return {vol.Optional("back", default=False): BooleanSelector()}
 
     def _menu(self) -> ConfigFlowResult:
-        options = ["settings", "about", "finish"] if self._is_scaler() else [
-            "names",
-            "presets",
-            "settings",
-            "about",
-            "finish",
-        ]
+        if self._is_scaler():
+            options = ["settings", "about", "finish"]
+        else:
+            options = ["names", "presets", "settings", "about", "finish"]
+            if self.config_entry.data.get(CONF_KIND) == KIND_DXP:
+                options.insert(2, "edid_profiles")
         return self.async_show_menu(
             step_id="init",
             menu_options=options,
@@ -506,6 +512,18 @@ class ExtronOptionsFlow(OptionsFlow):
             )
         fields.update(self._back_field())
         return self.async_show_form(step_id="settings", data_schema=vol.Schema(fields))
+
+    # -- EDID profiles
+    async def async_step_edid_profiles(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """List the saved EDID profiles with the modes each offers."""
+        if user_input is not None:
+            return self._menu()
+        store = await async_get_store(self.hass)
+        return self.async_show_form(
+            step_id="edid_profiles",
+            data_schema=vol.Schema({}),
+            description_placeholders={"profiles": profile_lines(store)},
+        )
 
     # -- about
     async def async_step_about(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

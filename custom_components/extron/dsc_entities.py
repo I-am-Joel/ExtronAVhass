@@ -100,14 +100,14 @@ async def setup_dsc_numbers(
         DscNumber(entry, "height", "Image height", "mdi:arrow-expand-vertical", 0, 4400, unit="px"),
         DscNumber(entry, "h_position", "Horizontal position", "mdi:arrow-left-right", -2200, 2200, unit="px"),
         DscNumber(entry, "v_position", "Vertical position", "mdi:arrow-up-down", -2200, 2200, unit="px"),
-        DscNumber(entry, "brightness", "Brightness", "mdi:brightness-6", 0, 127, slider=True),
-        DscNumber(entry, "contrast", "Contrast", "mdi:contrast-circle", 0, 127, slider=True),
-        DscNumber(entry, "detail", "Detail", "mdi:image-filter-center-focus", 0, 127, slider=True),
-        DscNumber(entry, "colour", "Colour", "mdi:palette", 0, 127, slider=True),
-        DscNumber(entry, "tint", "Tint", "mdi:palette-swatch", 0, 127, slider=True),
+        DscNumber(entry, "brightness", "Brightness (default=64)", "mdi:brightness-6", 0, 127, slider=True),
+        DscNumber(entry, "contrast", "Contrast (default=64)", "mdi:contrast-circle", 0, 127, slider=True),
+        DscNumber(entry, "detail", "Detail (default=64)", "mdi:image-filter-center-focus", 0, 127, slider=True),
+        DscNumber(entry, "colour", "Colour (default=64)", "mdi:palette", 0, 127, slider=True),
+        DscNumber(entry, "tint", "Tint (default=64)", "mdi:palette-swatch", 0, 127, slider=True),
         DscNumber(entry, "gain", "Audio gain", "mdi:tune-vertical", -18, 12, unit="dB", slider=True),
-        DscNumber(entry, "saver_timeout", "Screen saver timeout", "mdi:timer-sand", 0, 501, unit="s", picture=False),
-        DscNumber(entry, "menu_timeout", "Menu timeout", "mdi:timer-outline", 0, 501, unit="s", picture=False),
+        DscNumber(entry, "saver_timeout", "Screen saver timeout (default=501)", "mdi:timer-sand", 0, 501, unit="s", picture=False),
+        DscNumber(entry, "menu_timeout", "Menu timeout (default=60)", "mdi:timer-outline", 0, 501, unit="s", picture=False),
     ]
     # Analogue geometry: untested (no analogue signal was available), so off until switched on.
     for key, name, high in (

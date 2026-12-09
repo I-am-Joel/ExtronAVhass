@@ -32,6 +32,8 @@ KEEPALIVE_SECONDS = 45
 QUARANTINE_AFTER = 2  # readings that got no answer this many times in a row are left out
 MAX_PRESETS = 32
 MIN_VOLUME, MAX_VOLUME = 0, 64
+DEFAULT_VOLUME = 64  # the manual's 100 % (no attenuation) on the unit's 0 to 64 scale
+DEFAULT_LEVEL = 0  # dB: the manual's input level with no gain
 MIN_GAIN, MAX_GAIN = -18, 24
 MIN_OFFSET_MINUTES, MAX_OFFSET_MINUTES = -12 * 60, 14 * 60  # time zone range the unit accepts
 
@@ -417,7 +419,7 @@ _ANNOUNCEMENTS = (
     _RE_RECALL,
     re.compile(r"^(?:Qik|Ver\d+\*[\d.]+)$"),
 )
-_TIE_LIST = re.compile(r"^(?:\d\d|--)(?: (?:\d\d|--))* (?:Vid|Aud)$")
+_TIE_LIST = re.compile(r"^(?:\d{1,2}|--?)(?: (?:\d{1,2}|--?))* (?:Vid|Aud)$")
 _NAME_WIRE = re.compile(rf"^{ESC}\d+N[IOG]\r$")
 _SHAPES = {
     f"{ESC}VM\r": re.compile(r"^\d+$"),
@@ -598,6 +600,29 @@ class ExtronLink:
         """Forget anything received but not yet read."""
         self._text = ""
 
+    async def flush(self) -> None:
+        """Forget anything received but not yet read, including what has not been turned into text yet."""
+        self._text = ""
+        reader = self._reader
+        while reader is not None:
+            try:
+                chunk = await asyncio.wait_for(reader.read(4096), 0.02)
+            except (TimeoutError, OSError):
+                return
+            if not chunk:
+                return
+
+    async def read_bytes(self, count: int, timeout: float) -> bytes:
+        """Read exactly ``count`` raw bytes (a binary answer must not go through the text decoder)."""
+        if self._reader is None:
+            raise ExtronConnectionError("Not connected")
+        try:
+            return await asyncio.wait_for(self._reader.readexactly(count), timeout)
+        except TimeoutError as err:
+            raise ExtronTimeoutError("No answer from the unit") from err
+        except (asyncio.IncompleteReadError, OSError) as err:
+            raise ExtronConnectionError(str(err) or "Connection closed by the unit") from err
+
     async def write(self, text: str) -> None:
         """Send text exactly as given."""
         if self._writer is None or self._writer.is_closing():
@@ -640,7 +665,9 @@ async def async_probe(host: str, port: int, password: str = "") -> dict[str, Any
     Understands matrix switchers (over Ethernet, or over a serial bridge that gives no
     copyright message), the IN1508 scaling switcher and the DSC 301 HD scaler (serial).
     """
+    from .const import KIND_DXP
     from .dsc301 import async_describe_dsc301, is_dsc301_info
+    from .dxp import is_dxp
     from .in1508 import async_describe_in1508, parse_in_status
 
     link = ExtronLink(host, port, password)
@@ -675,6 +702,8 @@ async def async_probe(host: str, port: int, password: str = "") -> dict[str, Any
                 info["part_number"] = part
             if error_code(version) is None and re.fullmatch(r"[\d.]+", version):
                 info["firmware"] = version
+        if is_dxp(info.get("product"), info.get("part_number")):
+            info["kind"] = KIND_DXP
         return info
     finally:
         await link.close()
@@ -687,6 +716,11 @@ async def async_probe(host: str, port: int, password: str = "") -> dict[str, Any
 
 class ExtronClient:
     """Keeps a unit's state up to date and carries out changes."""
+
+    kind = ""  # "" for the CrossPoint and MAV matrices; a subclass names its own kind
+    has_levels = True  # output volumes and input levels (the DXP has neither)
+    info_commands = INFO_COMMANDS
+    event_verbose = 3  # the reply mode of the listening connection
 
     def __init__(
         self,
@@ -745,13 +779,41 @@ class ExtronClient:
         self.preset_count = 0
         self.preset_contents_time: datetime | None = None  # when the ties of the presets were last read
         self.last_store: tuple[int, datetime] | None = None  # the preset the unit last acknowledged saving
-        self.status: dict[str, float] = {}
+        self.status: dict[str, float | None] = {}
         self.info: dict[str, str | int | bool] = {}
         self.banner: dict[str, str] = {}
         self.privilege = ""
         self.last_reply: datetime | None = None
         self.last_error: str | None = None
         self.last_error_time: datetime | None = None
+        self.seeded: dict[str, Any] = {}  # what the unit last told us, kept while it is off (see seed)
+        self.sessions = 0  # connections that completed a full read
+
+    # -- what was seen last time (so a unit that is off can still be set up) ----------------------
+
+    def layout(self) -> dict[str, Any]:
+        """What entities need to be created without the unit: names, preset count and which readings exist."""
+        return {
+            "in_names": {str(k): v for k, v in self.in_names.items()},
+            "out_names": {str(k): v for k, v in self.out_names.items()},
+            "preset_count": self.preset_count,
+            "banner": dict(self.banner),
+            "status_keys": sorted(self.status),
+            "info_keys": sorted(self.info),
+        }
+
+    def seed(self, layout: dict[str, Any]) -> None:
+        """Start from the layout seen last time (nothing is shown as a reading until the unit answers)."""
+        self.seeded = dict(layout)
+        self.in_names = {int(k): str(v) for k, v in layout.get("in_names", {}).items()}
+        self.out_names = {int(k): str(v) for k, v in layout.get("out_names", {}).items()}
+        self.preset_count = int(layout.get("preset_count", 0) or 0)
+        self.banner = {str(k): str(v) for k, v in layout.get("banner", {}).items()}
+
+    def reports(self, source: str, key: str) -> bool:
+        """Whether the unit gives this reading (also true from the layout seen last time)."""
+        current = {"status": self.status, "info": self.info, "banner": self.banner}[source]
+        return key in current or key in self.seeded.get(f"{source}_keys", ())
 
     # -- listeners and lifecycle ---------------------------------------------
 
@@ -1286,7 +1348,8 @@ class ExtronClient:
                 wires.append(f"{ESC}0*17*{kind}VC\r")
         tie_count = len(wires)
         wires.append(f"{ESC}VM\r")
-        if self.audio_present:
+        levels = self.audio_present and self.has_levels
+        if levels:
             wires += [f"{o}V" for o in range(1, self.outputs + 1)]
             wires += [f"{i}G" for i in range(1, self.inputs + 1)]
         wires += ["X", f"{ESC}I\r", f"{ESC}O\r"]
@@ -1309,7 +1372,7 @@ class ExtronClient:
                 self.video_mute[output] = bool(value & 1)
                 if self.audio_present:
                     self.audio_mute[output] = bool(value & 2)
-        if self.audio_present:
+        if levels:
             for output in range(1, self.outputs + 1):
                 line = lines[pos].strip()
                 pos += 1
@@ -1347,17 +1410,21 @@ class ExtronClient:
 
     async def _refresh_info(self) -> None:
         """Read the power and temperature status and the unit's information (all optional)."""
-        wires = ["S"] + [f"{ESC}{cmd}\r" for _key, cmd in INFO_COMMANDS]
+        wires = ["S"] + [f"{ESC}{cmd}\r" for _key, cmd in self.info_commands]
         lines = await self._request_many(
             wires, settle=frozenset({wires[-1]}), skip_with="E10"
         )
         if error_code(lines[0]) is None:
-            self.status = parse_status(lines[0])
-        for (key, _cmd), line in zip(INFO_COMMANDS, lines[1:], strict=True):
+            self.status = self._parse_status(lines[0])
+        for (key, _cmd), line in zip(self.info_commands, lines[1:], strict=True):
             value = parse_info(key, line)
             if value is not None:
                 self.info[key] = value
         self._notify()
+
+    def _parse_status(self, line: str) -> dict[str, float]:
+        """Read the ``S`` reply (a unit with another list of values overrides this)."""
+        return parse_status(line)
 
     async def _refresh_names(self) -> None:
         wires = [f"{ESC}{i}NI\r" for i in range(1, self.inputs + 1)]
@@ -1504,9 +1571,16 @@ class ExtronClient:
             self._spawn(self.async_refresh_presets())
             changed = False
         else:
-            changed = False
+            changed = self._dispatch_extra(line)
         if changed:
             self._notify()
+
+    def _dispatch_extra(self, line: str) -> bool:
+        """Announcements only some units make (a unit's own client overrides this); True if state changed."""
+        return False
+
+    async def _after_refresh(self, first: bool) -> None:
+        """Readings only some units have, taken after each full read (``first`` on a new connection)."""
 
     async def _event_loop(self, link: ExtronLink) -> None:
         while True:
@@ -1561,7 +1635,7 @@ class ExtronClient:
             # Plain replies on the command connection, a running commentary on the event one.
             await cmd.write(f"{ESC}0CV\r")
             await cmd.read_line(2)
-            await evt.write(f"{ESC}3CV\r")
+            await evt.write(f"{ESC}{self.event_verbose}CV\r")
             await evt.read_line(2)
             return cmd, evt, asyncio.create_task(self._event_loop(evt))
         except BaseException:
@@ -1584,6 +1658,8 @@ class ExtronClient:
             await self._refresh_names()
             await self.async_refresh_presets()
             await self._refresh_info()
+            await self._after_refresh(True)
+            self.sessions += 1
             self._ready.set()
             self._set_available(True)
             if self.preset_contents_time is None:
@@ -1620,6 +1696,7 @@ class ExtronClient:
                     await self._refresh_info()
                     # A cleared preset is not announced by every unit, so look again.
                     await self.async_refresh_presets()
+                    await self._after_refresh(False)
                     last_full = last_keepalive = loop.time()
                 elif now - last_keepalive >= KEEPALIVE_SECONDS:
                     await self._request("Q")

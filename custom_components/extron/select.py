@@ -4,16 +4,20 @@ from __future__ import annotations
 
 from typing import ClassVar
 
+import voluptuous as vol
 from homeassistant.components.select import SelectEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_platform
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import strip_video
 from .const import DST_OPTIONS, GROUP_OPTIONS, LOCK_OPTIONS, SOURCE_MIXED
 from .dsc_entities import is_dsc301, setup_dsc_selects
+from .dxp_entities import dxp_selects, is_dxp
 from .entity import (
     ExtronConfigEntry,
     ExtronEntity,
@@ -40,6 +44,15 @@ def _zone_label(minutes: int) -> str:
 ZONE_OPTIONS = {
     _zone_label(m): m for m in range(MIN_OFFSET_MINUTES, MAX_OFFSET_MINUTES + 1, 30)
 }
+
+
+SAVE_EDID_SCHEMA = {
+    vol.Required("name"): cv.string,
+    vol.Optional("output"): vol.All(vol.Coerce(int), vol.Range(min=1, max=8)),
+    vol.Optional("file"): vol.All(vol.Coerce(int), vol.Range(min=1, max=40)),
+    vol.Optional("text"): cv.string,
+}
+DELETE_EDID_SCHEMA = {vol.Required("name"): cv.string}
 
 
 async def async_setup_entry(
@@ -71,6 +84,15 @@ async def async_setup_entry(
         entities.append(ExtronGroupSelect(entry, output, is_output=True))
     for number in range(1, data.client.inputs + 1):
         entities.append(ExtronGroupSelect(entry, number, is_output=False))
+    if is_dxp(entry):
+        entities.extend(dxp_selects(entry))
+        platform = entity_platform.async_get_current_platform()
+        platform.async_register_entity_service(
+            "save_edid_profile", SAVE_EDID_SCHEMA, "async_save_edid_profile"
+        )
+        platform.async_register_entity_service(
+            "delete_edid_profile", DELETE_EDID_SCHEMA, "async_delete_edid_profile"
+        )
     async_add_entities(entities)
 
 

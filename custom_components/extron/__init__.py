@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import voluptuous as vol
@@ -39,19 +39,27 @@ from .const import (
     DEFER_RELOAD_KEY,
     DOMAIN,
     KIND_DSC301,
+    KIND_DXP,
     KIND_IN1508,
     MAX_REFRESH,
     MIN_REFRESH,
 )
 from .dsc301 import Extron301Client
+from .dxp import DxpClient
+from .edid_store import async_get_store
 from .entity import ExtronConfigEntry, ExtronData, ScalerData, is_scaler
 from .in1508 import Extron1508Client
 from .presets import parse_descriptions
 from .protocol import ExtronClient
+from .unit_store import UnitStore, layout_signature
 
 _LOGGER = logging.getLogger(__name__)
 
 CONFIG_SCHEMA: vol.Schema = cv.config_entry_only_config_schema(DOMAIN)
+
+# How long to wait for a unit that has been seen before (it may simply be off) and for one that has not.
+WAIT_KNOWN_SECONDS = 10
+WAIT_NEW_SECONDS = 20
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,
@@ -117,12 +125,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ExtronConfigEntry) -> bool:
-    """Set up a unit from a config entry."""
+    """Set up a unit from a config entry (a unit that is off is set up from what it last reported)."""
     data = entry.data
     if data.get(CONF_KIND) in (KIND_IN1508, KIND_DSC301):
         return await _setup_scaler(hass, entry)
     inputs, outputs = int(data[CONF_INPUTS]), int(data[CONF_OUTPUTS])
-    client = ExtronClient(
+    dxp = data.get(CONF_KIND) == KIND_DXP
+    client_class = DxpClient if dxp else ExtronClient
+    client = client_class(
         data[CONF_HOST],
         int(data.get(CONF_PORT, DEFAULT_PORT)),
         inputs,
@@ -132,15 +142,36 @@ async def async_setup_entry(hass: HomeAssistant, entry: ExtronConfigEntry) -> bo
         audio=bool(data.get(CONF_AUDIO, True)),
         refresh_interval=refresh_seconds(entry.options),
     )
+    unit_store = UnitStore(hass, entry.entry_id)
+    await unit_store.async_load()
+    known = bool(unit_store.layout)
+    if known:
+        client.seed(unit_store.layout)
+    edid_store = None
+    if isinstance(client, DxpClient):
+        edid_store = await async_get_store(hass)
+        client.restore_record(unit_store.dxp)
+        client.on_record = unit_store.save_dxp
+        client.on_slot_replaced = lambda slot, old: hass.async_create_task(
+            edid_store.async_keep_previous(slot, old)
+        )
     await client.async_start()
-    # The names come from the unit, so wait for the first full read. A unit that is off
-    # makes Home Assistant retry later rather than create entities with the wrong names.
-    if not await client.async_wait_ready(20):
+    # The names come from the unit. One that has been seen before is set up from what it said then
+    # (its entities show as unavailable until it answers); one never seen waits, so entities are not
+    # created with the wrong names, and Home Assistant tries again later.
+    ready = await client.async_wait_ready(WAIT_KNOWN_SECONDS if known else WAIT_NEW_SECONDS)
+    if not ready:
         problem = client.last_error or "not answering"
-        await client.async_stop()
-        if "password" in problem.lower():
-            raise ConfigEntryAuthFailed(problem)
-        raise ConfigEntryNotReady(f"Extron unit at {data[CONF_HOST]} is {problem}")
+        if "password" in problem.lower() or not known:
+            await client.async_stop()
+            if "password" in problem.lower():
+                raise ConfigEntryAuthFailed(problem)
+            raise ConfigEntryNotReady(f"Extron unit at {data[CONF_HOST]} is {problem}")
+        _LOGGER.info(
+            "Extron unit at %s is %s: set up from what it last reported", data[CONF_HOST], problem
+        )
+    else:
+        unit_store.save_layout(client.layout())
 
     in_base = unique_names(
         [client.in_names.get(i, f"Input {i:02d}") for i in range(1, inputs + 1)]
@@ -178,14 +209,47 @@ async def async_setup_entry(hass: HomeAssistant, entry: ExtronConfigEntry) -> bo
         preset_descriptions=parse_descriptions(
             options.get(CONF_PRESET_DESCRIPTIONS), client.preset_count
         ),
+        unit_store=unit_store,
+        edid_store=edid_store,
+        started_offline=not ready,
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_reload))
+    entry.async_on_unload(
+        _watch_first_session(hass, entry, client, unit_store, not ready, client.layout)
+    )
     return True
 
 
+@callback
+def _watch_first_session(
+    hass: HomeAssistant,
+    entry: ExtronConfigEntry,
+    client: Any,
+    unit_store: UnitStore,
+    started_offline: bool,
+    layout_of: Callable[[], dict[str, Any]],
+) -> Callable[[], None]:
+    """When a unit set up from its saved layout first answers, save what it says (and load again if it differs)."""
+    used = layout_signature(unit_store.layout) if started_offline else None
+    done = {"seen": False}
+
+    @callback
+    def check() -> None:
+        if done["seen"] or not client.available:
+            return
+        done["seen"] = True
+        layout = layout_of()
+        unit_store.save_layout(layout)
+        if used is not None and layout_signature(layout) != used:
+            _LOGGER.info("Extron unit %s differs from what it last reported: loading it again", entry.title)
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    return client.add_listener(check)
+
+
 async def _setup_scaler(hass: HomeAssistant, entry: ExtronConfigEntry) -> bool:
-    """Set up an IN1508 scaling switcher or a DSC 301 HD scaler."""
+    """Set up an IN1508 scaling switcher or a DSC 301 HD scaler (from what it last reported if it is off)."""
     data = entry.data
     dsc = data.get(CONF_KIND) == KIND_DSC301
     client_class = Extron301Client if dsc else Extron1508Client
@@ -195,20 +259,39 @@ async def _setup_scaler(hass: HomeAssistant, entry: ExtronConfigEntry) -> bool:
         read_only=bool(data.get(CONF_READ_ONLY, False)),
         refresh_interval=refresh_seconds(entry.options),
     )
+    unit_store = UnitStore(hass, entry.entry_id)
+    await unit_store.async_load()
+    known = bool(unit_store.layout)
+    if known:
+        client.banner.update(unit_store.layout.get("banner", {}))
     await client.async_start()
-    if not await client.async_wait_ready(20):
+    ready = await client.async_wait_ready(WAIT_KNOWN_SECONDS if known else WAIT_NEW_SECONDS)
+    if not ready:
         problem = client.last_error or "not answering"
-        await client.async_stop()
-        raise ConfigEntryNotReady(f"Extron unit at {data[CONF_HOST]} is {problem}")
+        if not known:
+            await client.async_stop()
+            raise ConfigEntryNotReady(f"Extron unit at {data[CONF_HOST]} is {problem}")
+        _LOGGER.info(
+            "Extron unit at %s is %s: set up from what it last reported", data[CONF_HOST], problem
+        )
+    else:
+        unit_store.save_layout({"banner": dict(client.banner)})
     entry.runtime_data = ScalerData(
         client=client,
         model_name=data.get(CONF_MODEL_NAME) or ("DSC 301 HD" if dsc else "IN1508"),
         unit_name=data.get(CONF_UNIT_NAME, ""),
         read_only=client.read_only,
         applied_options=_without_refresh(entry.options),
+        unit_store=unit_store,
+        started_offline=not ready,
     )
     await hass.config_entries.async_forward_entry_setups(entry, SCALER_PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_reload))
+    entry.async_on_unload(
+        _watch_first_session(
+            hass, entry, client, unit_store, not ready, lambda: {"banner": dict(client.banner)}
+        )
+    )
     return True
 
 
@@ -283,10 +366,16 @@ async def _reload(hass: HomeAssistant, entry: ExtronConfigEntry) -> None:
     await hass.config_entries.async_reload(entry.entry_id)
 
 
+async def async_remove_entry(hass: HomeAssistant, entry: ExtronConfigEntry) -> None:
+    """Delete what was saved about the unit."""
+    await UnitStore(hass, entry.entry_id).async_remove()
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: ExtronConfigEntry) -> bool:
     """Unload an entry."""
     platforms = SCALER_PLATFORMS if is_scaler(entry) else PLATFORMS
     unloaded = await hass.config_entries.async_unload_platforms(entry, platforms)
     if unloaded:
         await entry.runtime_data.client.async_stop()
+        await entry.runtime_data.unit_store.async_flush()  # a change made moments ago must not be lost by a reload
     return unloaded

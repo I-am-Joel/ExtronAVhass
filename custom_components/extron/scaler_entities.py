@@ -36,11 +36,11 @@ PIP_BY_LABEL = {label: number for number, label in PIP_SIZES.items()}
 ASPECT_BY_LABEL = {label: number for number, label in ASPECTS.items()}
 
 PICTURE_CONTROLS = (
-    ("colour", "Colour", "mdi:palette"),
-    ("tint", "Tint", "mdi:palette-swatch"),
-    ("brightness", "Brightness", "mdi:brightness-6"),
-    ("contrast", "Contrast", "mdi:contrast-circle"),
-    ("sharpness", "Sharpness", "mdi:image-filter-center-focus"),
+    ("colour", "Colour (default=64)", "mdi:palette"),
+    ("tint", "Tint (default=64)", "mdi:palette-swatch"),
+    ("brightness", "Brightness (default=64)", "mdi:brightness-6"),
+    ("contrast", "Contrast (default=45)", "mdi:contrast-circle"),
+    ("sharpness", "Sharpness (default=64)", "mdi:image-filter-center-focus"),
 )
 
 
@@ -237,7 +237,7 @@ class ScalerAspectSelect(ExtronEntity, SelectEntity):
 class ScalerVolume(ExtronEntity, NumberEntity):
     """The audio output volume, 0 to 100."""
 
-    _attr_name = "Volume"
+    _attr_name = "Volume (default=100)"
     _attr_mode = NumberMode.SLIDER
     _attr_native_min_value = MIN_VOLUME
     _attr_native_max_value = MAX_VOLUME

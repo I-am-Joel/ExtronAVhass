@@ -24,6 +24,7 @@ from .const import (
     CONF_HOST,
     CONF_PORT,
     DEFAULT_PORT,
+    KIND_DXP,
     STATUS_SCHEMA_VERSION,
     TYPE_MATRIX,
     TYPE_SCALER,
@@ -103,6 +104,7 @@ class ExtronStatusSensor(_StatusBase):
         outputs = range(1, client.outputs + 1)
         inputs = range(1, client.inputs + 1)
         audio = client.audio_present
+        levels = audio and client.has_levels
 
         def routes(table: dict[int, int]) -> list[int | None]:
             return [table.get(o) if online else None for o in outputs]
@@ -133,9 +135,10 @@ class ExtronStatusSensor(_StatusBase):
                 "off": True,  # an output can be untied
                 "lock": True,
                 "presets": client.preset_count,
-                "volume": audio,
-                "input_levels": audio,
+                "volume": levels,
+                "input_levels": levels,
                 "mutes": True,
+                "edid": client.kind == KIND_DXP,
             },
             "mode": None,  # these units have no audio-follows-video setting: the card chooses per press
             "input_names": [strip_names(n, " Video") for n in data.in_video],
@@ -146,8 +149,8 @@ class ExtronStatusSensor(_StatusBase):
             "audio_routes": routes(client.audio) if audio else [],
             "video_mutes": [client.video_mute.get(o) if online else None for o in outputs],
             "audio_mutes": [client.audio_mute.get(o) if online else None for o in outputs] if audio else [],
-            "volumes": [client.volume.get(o) if online else None for o in outputs] if audio else [],
-            "input_levels": [client.gain.get(i) if online else None for i in inputs] if audio else [],
+            "volumes": [client.volume.get(o) if online else None for o in outputs] if levels else [],
+            "input_levels": [client.gain.get(i) if online else None for i in inputs] if levels else [],
             "locked": (client.lock_mode != 0) if online and client.lock_mode is not None else None,
             "lock_mode": client.lock_mode if online else None,
             "presets": {

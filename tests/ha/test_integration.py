@@ -121,8 +121,8 @@ async def test_entities_and_states(hass: HomeAssistant) -> None:
     assert state_of(hass, entry, "button", "preset_3_recall").state == "unavailable"
     names = {s.attributes.get("friendly_name") for s in hass.states.async_all()}
     assert "Test Extron Output #01 Video Input" in names
-    assert "Test Extron Input #01 Audio Level" in names
-    assert "Test Extron Output #24 Audio Volume" in names
+    assert "Test Extron Input #01 Audio Level (default=0)" in names
+    assert "Test Extron Output #24 Audio Volume (default=64)" in names
     await finish(hass, entry, sim)
 
 

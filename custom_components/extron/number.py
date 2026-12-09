@@ -8,7 +8,14 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .dsc_entities import is_dsc301, setup_dsc_numbers
 from .entity import ExtronConfigEntry, ExtronEntity, is_scaler
-from .protocol import MAX_GAIN, MAX_VOLUME, MIN_GAIN, MIN_VOLUME
+from .protocol import (
+    DEFAULT_LEVEL,
+    DEFAULT_VOLUME,
+    MAX_GAIN,
+    MAX_VOLUME,
+    MIN_GAIN,
+    MIN_VOLUME,
+)
 from .scaler_entities import setup_scaler_numbers
 
 
@@ -25,7 +32,7 @@ async def async_setup_entry(
         await setup_scaler_numbers(entry, async_add_entities)
         return
     client = entry.runtime_data.client
-    if not client.audio_present:
+    if not (client.audio_present and client.has_levels):
         return
     entities: list[NumberEntity] = [
         ExtronVolume(entry, o) for o in range(1, client.outputs + 1)
@@ -47,7 +54,7 @@ class ExtronVolume(ExtronEntity, NumberEntity):
         """Initialise."""
         super().__init__(entry, f"out_{output}_volume")
         self._output = output
-        self._attr_name = f"{self._data.out_audio[output - 1]} Volume"
+        self._attr_name = f"{self._data.out_audio[output - 1]} Volume (default={DEFAULT_VOLUME})"
 
     @property
     def native_value(self) -> float | None:
@@ -73,7 +80,7 @@ class ExtronLevel(ExtronEntity, NumberEntity):
         """Initialise."""
         super().__init__(entry, f"in_{number}_level")
         self._number = number
-        self._attr_name = f"{self._data.in_audio[number - 1]} Level"
+        self._attr_name = f"{self._data.in_audio[number - 1]} Level (default={DEFAULT_LEVEL})"
 
     @property
     def native_value(self) -> float | None:

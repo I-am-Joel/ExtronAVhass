@@ -121,3 +121,43 @@ set_mute:
               value: video
             - label: Audio only
               value: audio
+
+save_edid_profile:
+  target:
+    entity:
+      integration: extron
+      domain: select
+  fields:
+    name:
+      required: true
+      example: "Living room TV"
+      selector:
+        text:
+    output:
+      selector:
+        number:
+          min: 1
+          max: 8
+          mode: box
+    file:
+      selector:
+        number:
+          min: 1
+          max: 40
+          mode: box
+    text:
+      selector:
+        text:
+          multiline: true
+
+delete_edid_profile:
+  target:
+    entity:
+      integration: extron
+      domain: select
+  fields:
+    name:
+      required: true
+      example: "Living room TV"
+      selector:
+        text:
