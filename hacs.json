@@ -1,4 +1,6 @@
 {
-  "name": "Extron AV",
-  "render_readme": true
+    "name": "Extron AV",
+    "hide_default_branch": true,
+    "homeassistant": "2025.1",
+    "render_readme": true
 }

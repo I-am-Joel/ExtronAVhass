@@ -63,13 +63,13 @@ def is_dxp(product: str | None, part_number: str | None) -> bool:
 
 
 def model_name(inputs: int, outputs: int, part_number: str | None) -> str:
-    """The model as shown in Home Assistant, for example ``DXP 88 HDMI (60-882-01)``."""
+    """Return the model as shown in Home Assistant, for example ``DXP 88 HDMI (60-882-01)``."""
     name = f"DXP {inputs}{outputs} HDMI" if part_number in DXP_PART_NUMBERS else f"DXP {inputs}x{outputs}"
     return name + (f" ({part_number})" if part_number else "")
 
 
 def _last_number(line: str) -> int | None:
-    """The number at the end of a reply (``32`` or ``EdidA2*32``)."""
+    """Return the number at the end of a reply (``32`` or ``EdidA2*32``)."""
     match = re.search(r"(\d+)\s*$", line)
     return int(match.group(1)) if match else None
 
@@ -136,7 +136,7 @@ class DxpClient(ExtronClient):
         )
 
     def display_state(self, output: int) -> str | None:
-        """What is on an output (None until read)."""
+        """Return what is on an output (None until read)."""
         if not 1 <= output <= len(self.output_hdcp):
             return None
         return DISPLAY_STATES.get(self.output_hdcp[output - 1])
@@ -287,7 +287,7 @@ class DxpClient(ExtronClient):
                 self.file_cache[file] = await self.async_export_edid(file)
 
     def edid_data(self, file: int) -> bytes | None:
-        """The EDID held in a file, if it has been read."""
+        """Return the EDID held in a file, if it has been read."""
         if 1 <= file <= self.outputs:
             return self.display_edid.get(file)
         if file == EDID_DEFAULT_FILE:
@@ -307,7 +307,7 @@ class DxpClient(ExtronClient):
         }
 
     def record_as_json(self) -> dict[str, Any]:
-        """The record in a form that can be stored."""
+        """Return the record in a form that can be stored."""
         return {
             "edid_assign": {str(k): v for k, v in self.record["edid_assign"].items()},
             "hdcp": {str(k): v for k, v in self.record["hdcp"].items()},

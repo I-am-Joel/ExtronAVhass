@@ -36,7 +36,7 @@ from .protocol import ExtronClient
 
 
 def strip_names(name: str, suffix: str) -> str:
-    """A name without its trailing " Video" or " Audio" (the card shows the layer itself)."""
+    """Strip a trailing " Video" or " Audio" from a name (the card shows the layer itself)."""
     return name.removesuffix(suffix)
 
 

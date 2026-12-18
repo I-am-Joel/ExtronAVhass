@@ -63,7 +63,7 @@ async def async_setup_entry(
 
 
 def _audio_reset_buttons(entry: ExtronConfigEntry, client: Any) -> list[ButtonEntity]:
-    """The two resets that only mean something on a unit with an audio side."""
+    """Return the two resets that only mean something on a unit with an audio side."""
     return [
         ExtronResetButton(
             entry,

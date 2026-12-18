@@ -184,7 +184,7 @@ class Setting:
     reread: bool = False  # the unit may change other settings with this one: read everything again
 
     def numbers(self) -> tuple[int | None, ...]:
-        """The input or format numbers the setting exists for."""
+        """Return the input or format numbers the setting exists for."""
         if self.scope == "input":
             return tuple(range(1, INPUTS + 1))
         if self.scope == "format":
@@ -194,7 +194,7 @@ class Setting:
         return (None,)
 
     def state_key(self, x: int | None) -> str:
-        """The name the value is kept under."""
+        """Return the name the value is kept under."""
         return self.key if x is None else f"{self.key}{x}"
 
     def wire(self, template: str, x: int | None = None, value: int | None = None) -> str:
@@ -209,7 +209,7 @@ class Setting:
         return text if self.plain else esc(text)
 
     def acknowledgement(self, x: int | None, value: int) -> str:
-        """The pattern the unit's answer to a change should match."""
+        """Return the pattern the unit's answer to a change should match."""
         shown = self.form.format(v=value)
         return self.ack.format(x=x, v=re.escape(shown))
 
@@ -406,7 +406,7 @@ class Extron301Client(Extron1508Client):
         return bool(self.signals.get(self.selected_input or 0))
 
     def value(self, key: str, x: int | None = None) -> int | None:
-        """The last value read or set."""
+        """Return the last value read or set."""
         return self.data.get(BY_KEY[key].state_key(x))
 
     def diagnostic_state(self) -> dict[str, Any]:

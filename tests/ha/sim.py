@@ -501,27 +501,27 @@ class Sim:
     # -- things that happen at the front panel ------------------------------------------
 
     def panel_tie(self, o: int, i: int) -> None:
-        """A front-panel tie: the unit only says Qik."""
+        """Make a front-panel tie: the unit only says Qik."""
         self.video[o] = i
         self.audio[o] = i
         self.event("Qik")
 
     def panel_mute(self, o: int, muted: bool, video: bool = True) -> None:
-        """A front-panel mute."""
+        """Make a front-panel mute."""
         (self.vmute if video else self.amute)[o] = muted
         self.event(f"{'Vmt' if video else 'Amt'}{o:02d}*{int(muted)}")
 
     def panel_volume(self, o: int, value: int) -> None:
-        """A front-panel volume change."""
+        """Make a front-panel volume change."""
         self.volume[o] = value
         self.event(f"Out{o:02d} Vol{value:02d}")
 
     def panel_gain(self, i: int, value: int) -> None:
-        """A front-panel level change."""
+        """Make a front-panel level change."""
         self.gain[i] = value
         self.event(f"In{i:02d} Aud{value:+03d}")
 
     def panel_lock(self, mode: int) -> None:
-        """A front-panel lock change."""
+        """Make a front-panel lock change."""
         self.lock = mode
         self.event(f"Exe{mode}")

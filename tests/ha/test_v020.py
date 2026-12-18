@@ -1,4 +1,6 @@
-"""0.2.0 features: unit clock sensor, six or twelve status values, serial units, video-only units,
+"""Test the 0.2.0 features.
+
+They are the unit clock sensor, six or twelve status values, serial units, video-only units,
 the time zone in a form every unit answers, the IN1508, and noticing changes made elsewhere.
 """
 

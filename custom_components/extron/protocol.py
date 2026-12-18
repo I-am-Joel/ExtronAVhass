@@ -439,7 +439,7 @@ def is_announcement(line: str) -> bool:
 
 
 def expected_shape(wire: str) -> re.Pattern[str] | None:
-    """What a plain read's answer looks like (None for changes, whose answers are tagged lines)."""
+    """Return what a plain read's answer looks like (None for changes, whose answers are tagged lines)."""
     if wire.startswith(ESC) and wire.endswith("VC\r"):
         return _TIE_LIST
     if wire in _SHAPES:
@@ -792,7 +792,7 @@ class ExtronClient:
     # -- what was seen last time (so a unit that is off can still be set up) ----------------------
 
     def layout(self) -> dict[str, Any]:
-        """What entities need to be created without the unit: names, preset count and which readings exist."""
+        """Return what entities need to be created without the unit: names, preset count and which readings exist."""
         return {
             "in_names": {str(k): v for k, v in self.in_names.items()},
             "out_names": {str(k): v for k, v in self.out_names.items()},
@@ -1084,7 +1084,7 @@ class ExtronClient:
             raise ExtronReadOnlyError("This unit is set to read-only")
 
     def _layers(self, video: bool, audio: bool) -> tuple[bool, bool]:
-        """A unit with no audio side only ever has video to tie."""
+        """Return the layers to tie: a unit with no audio side only ever has video."""
         return video, audio and self.audio_present
 
     def source_values(self) -> set[int | None]:
@@ -1401,7 +1401,7 @@ class ExtronClient:
         self._notify()
 
     async def _read_identity(self) -> None:
-        """A serial connection gives no copyright message: ask for the part number and version."""
+        """Ask for the part number and version, because a serial connection gives no copyright message."""
         part, version = await self._request_many(["N", "Q"], skip_with="E10")
         if re.fullmatch(r"\d{2}-\d{3}-\d{2}", part.strip()):
             self.banner["part_number"] = part.strip()
@@ -1580,7 +1580,7 @@ class ExtronClient:
         return False
 
     async def _after_refresh(self, first: bool) -> None:
-        """Readings only some units have, taken after each full read (``first`` on a new connection)."""
+        """Take the readings only some units have, after each full read (``first`` on a new connection)."""
 
     async def _event_loop(self, link: ExtronLink) -> None:
         while True:

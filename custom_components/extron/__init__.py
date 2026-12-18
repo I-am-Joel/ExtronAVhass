@@ -301,7 +301,7 @@ def _without_refresh(options: Mapping[str, Any]) -> dict[str, Any]:
 
 @callback
 def _enable_default_resets(hass: HomeAssistant, entry: ExtronConfigEntry) -> None:
-    """The three reset buttons are on by default: switch on any the integration had left off.
+    """Switch on any of the three reset buttons the integration had left off (they are on by default).
 
     "Reset all mutes" has been on since 0.2.0; "Reset all input levels" and "Reset all output
     volumes" since 0.2.2. A button the user turned off themselves is left alone.

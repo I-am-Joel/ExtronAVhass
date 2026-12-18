@@ -126,7 +126,7 @@ class ExtronAllOutputs(ExtronEntity, MediaPlayerEntity):
         )
 
     def _input_number(self, text: str) -> int:
-        """An input by name or number; "None", "Off" or 0 untie the output."""
+        """Resolve an input by name or number; "None", "Off" or 0 untie the output."""
         data = self._data
         inputs = [(n, i) for i, n in enumerate(self._names, start=1)]
         inputs += [(n, i) for i, n in enumerate(data.in_base, start=1)]
@@ -136,7 +136,7 @@ class ExtronAllOutputs(ExtronEntity, MediaPlayerEntity):
         return _lookup(inputs, text, "input")
 
     def _output_numbers(self, texts: list[str]) -> list[int]:
-        """Outputs by name or number ("all" means every output)."""
+        """Resolve outputs by name or number ("all" means every output)."""
         data = self._data
         if _is_all(texts):
             return list(range(1, self._client.outputs + 1))

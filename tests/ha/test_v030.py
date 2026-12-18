@@ -1,5 +1,8 @@
-"""0.3.0: preset descriptions and contents, store/recall actions, Off, volume actions, Status sensor,
-Configure that stays open, the DSC 301 HD preset scan, the card, readable errors and the buffer cap."""
+"""Test the 0.3.0 features.
+
+They are preset descriptions and contents, store/recall actions, Off, volume actions, Status sensor,
+Configure that stays open, the DSC 301 HD preset scan, the card, readable errors and the buffer cap.
+"""
 
 from __future__ import annotations
 
@@ -294,14 +297,14 @@ async def test_dsc_status_sensor(hass: HomeAssistant) -> None:
 
 
 def test_card_and_manifest() -> None:
-    """The card ships with the integration under its own name; the manifest says 0.3.2."""
+    """The card ships with the integration under its own name; the manifest says 0.3.3."""
     card = (PACKAGE / "www" / "extronav-matrix-panel-card.js").read_text()
     assert 'const CARD_TYPE = "extronav-matrix-panel-card";' in card
     assert 'callService("extron"' in card and "kramer" not in card.lower()
     assert "I/O MODE" in card and "Show volume settings panel" in card
     assert (PACKAGE / "www" / "FONT-LICENCES.md").read_text().count("Barlow") >= 2
     manifest = json.loads((PACKAGE / "manifest.json").read_text())
-    assert manifest["version"] == "0.3.2" and "http" in manifest["after_dependencies"]
+    assert manifest["version"] == "0.3.3" and "http" in manifest["after_dependencies"]
 
 
 async def test_card_is_served_once(hass: HomeAssistant) -> None:
@@ -316,7 +319,7 @@ async def test_card_is_served_once(hass: HomeAssistant) -> None:
         await card.async_register_card(hass)
         await card.async_register_card(hass)
     hass.http.async_register_static_paths.assert_awaited_once()
-    assert add.call_count == 1 and "extronav-matrix-panel-card.js?v=0.3.2" in add.call_args.args[1]
+    assert add.call_count == 1 and "extronav-matrix-panel-card.js?v=0.3.3" in add.call_args.args[1]
 
 
 # -- the read buffer ----------------------------------------------------------------------------
@@ -326,29 +329,37 @@ async def test_flooding_unit_cannot_grow_the_buffer() -> None:
     """A unit that floods the connection is kept to the newest MAX_BUFFER characters."""
     from custom_components.extron.protocol import ExtronLink
 
+    finished = asyncio.Event()
+
     async def flood(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         await asyncio.sleep(1.0)  # after the link has finished opening
         writer.write(b"x" * (MAX_BUFFER * 3))
         await writer.drain()
-        await asyncio.sleep(2.0)
+        await finished.wait()  # stay connected until the test has finished reading
         writer.close()
 
     server = await asyncio.start_server(flood, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     link = ExtronLink("127.0.0.1", port)
-    await link.open()
-    for _ in range(40):
-        await link._fill(0.1)
-        if len(link._text) >= MAX_BUFFER:
-            break
-    assert len(link._text) <= MAX_BUFFER
-    await link.close()
-    server.close()
+    try:
+        await link.open()
+        for _ in range(40):
+            await link._fill(0.1)
+            if len(link._text) >= MAX_BUFFER:
+                break
+        assert len(link._text) <= MAX_BUFFER
+    finally:
+        await link.close()
+        finished.set()
+        server.close()
+        await server.wait_closed()
 
 
 async def test_address_and_port_sensors_and_rename_then_reconfigure(hass: HomeAssistant) -> None:
-    """The configured address and port are sensors; renaming the unit changes nothing about its identity,
-    and Reconfigure to a new port still works afterwards and updates the sensors."""
+    """Check the address and port sensors, and that renaming the unit keeps its identity.
+
+    The configured address and port are sensors, and Reconfigure to a new port still works afterwards and updates the sensors.
+    """
     sim = Sim()
     entry = await setup(hass, sim)
     assert state_of(hass, entry, "sensor", "configured_host").state == "127.0.0.1"

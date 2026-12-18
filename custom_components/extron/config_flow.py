@@ -245,7 +245,7 @@ class ExtronConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_confirm_same_unit(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """The unit's name differs from the one stored: let the user say whether it is the same unit."""
+        """Let the user say whether the unit is the same one when its name differs from the stored name."""
         entry = self._get_reconfigure_entry()
         user, info = self._pending
         new_name = str(info.get("unit_name"))
@@ -270,7 +270,7 @@ class ExtronConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
-        """The unit wants a password that is missing or wrong."""
+        """Ask for the password when the unit wants one that is missing or wrong."""
         self._reauth_entry = self._get_reauth_entry()
         return await self.async_step_reauth_confirm()
 
@@ -366,7 +366,7 @@ class ExtronOptionsFlow(OptionsFlow):
         )
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """The menu."""
+        """Show the menu."""
         if getattr(self.config_entry, "runtime_data", None) is None:
             return self.async_abort(reason="unit_unavailable")
         begin_deferred_reload(self.hass, self.config_entry)
@@ -527,7 +527,7 @@ class ExtronOptionsFlow(OptionsFlow):
 
     # -- about
     async def async_step_about(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Notes about this model."""
+        """Show notes about this model."""
         if user_input is not None:
             return self._menu()
         notes = model_notes(self.config_entry.data.get(CONF_KIND))

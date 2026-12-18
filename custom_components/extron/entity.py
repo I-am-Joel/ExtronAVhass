@@ -204,7 +204,7 @@ class DoublePressButton(ExtronEntity, ButtonEntity):
         return True
 
     def _warning_text(self) -> str:
-        """What the first press says (a button that names a preset overrides this)."""
+        """Return what the first press says (a button that names a preset overrides this)."""
         return self._warning
 
     async def _act(self) -> None:
@@ -224,7 +224,7 @@ class DoublePressButton(ExtronEntity, ButtonEntity):
 
 
 def preset_attributes(entry: ExtronConfigEntry, preset: int) -> dict[str, Any]:
-    """What the preset buttons and sensors say about one preset (shared so they never disagree)."""
+    """Return what the preset buttons and sensors say about one preset (shared so they never disagree)."""
     data = entry.runtime_data
     client = data.client
     info = client.presets.get(preset)

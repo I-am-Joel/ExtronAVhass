@@ -19,7 +19,7 @@ SAVE_DELAY = 5  # seconds: changes close together are written once
 
 
 def layout_signature(layout: dict[str, Any]) -> tuple[Any, ...]:
-    """What the entities were built from: if this changes, the entry is loaded again so they match the unit."""
+    """Return what the entities were built from: if this changes, the entry is loaded again so they match the unit."""
     return (
         tuple(sorted((layout.get("in_names") or {}).items())),
         tuple(sorted((layout.get("out_names") or {}).items())),

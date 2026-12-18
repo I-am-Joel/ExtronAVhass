@@ -20,7 +20,7 @@ pytestmark = pytest.mark.allow_hosts(["127.0.0.1"])
 
 
 def dxp_entry(port: int, **extra) -> MockConfigEntry:
-    """An entry for the simulated DXP."""
+    """Build an entry for the simulated DXP."""
     data = {
         "host": "127.0.0.1",
         "port": port,
@@ -179,7 +179,7 @@ async def test_status_features(hass: HomeAssistant) -> None:
 
 
 async def make_client(sim: DxpSim) -> DxpClient:
-    """A started DXP client."""
+    """Start a DXP client."""
     port = await sim.start()
     client = DxpClient("127.0.0.1", port, 8, 8, reconnect_delay=0.2)
     await client.async_start()

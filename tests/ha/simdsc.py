@@ -117,7 +117,7 @@ class SimDsc:
             writer.close()
 
     def writes(self) -> list[str]:
-        """The logged commands that change something."""
+        """Return the logged commands that change something."""
         read = re.compile(
             r"(?:[IQN!BZFXG]|\*Q|Esc (?:[A-Z]+|E3HDCP|[IO]\dHDCP|1\*\dPNAM|0LS|20STAT|41STAT"
             r"|[IA]?\d(?:AFMT|ASPR|FILM|AMEM|OSCN|EDID)|IAFMT))"
@@ -132,7 +132,7 @@ class SimDsc:
         return self.picture[self.input]
 
     def fmt(self, key: str, value: int) -> str:
-        """The form a read gives."""
+        """Return the form a read gives."""
         if key in POSITIONS:
             return f"{value:+06d}"
         if key in SIZES:
@@ -140,7 +140,7 @@ class SimDsc:
         return f"{value:03d}"
 
     def change_input(self, number: int) -> None:
-        """What the unit does by itself when an input is selected (Auto switch overrides it)."""
+        """Do what the unit does by itself when an input is selected (Auto switch overrides it)."""
         auto = self.settings["AUSW"]
         if auto and not (auto == 1 and number == max(n for n, s in self.signals.items() if s)):
             if self.signals[number]:
@@ -166,7 +166,7 @@ class SimDsc:
         return self.plain(text)
 
     def plain(self, text: str) -> str:
-        """The commands that are sent as they are."""
+        """Handle the commands that are sent as they are."""
         if text == "I":
             std = "N/A" if self.signals[self.input] else "0"
             return f"Vid{self.input} Typ{ {1: 3, 2: 1, 3: 4}[self.input] } Std{std} Blk{self.mute['B']} Hrt{'056.3' if self.signals[self.input] else '000.0'} Vrt{'050.0' if self.signals[self.input] else '000.0'}"
@@ -221,7 +221,7 @@ class SimDsc:
         return "E10"
 
     def escape(self, text: str) -> str:
-        """The commands that start with Escape (and end with a carriage return)."""
+        """Handle the commands that start with Escape (and end with a carriage return)."""
         v = self.values
         s = self.settings
         if m := re.fullmatch(r"([+-]?\d+)(CONT|BRIT|HDET|COLR|TINT|HSIZ|VSIZ|HCTR|VCTR)", text):

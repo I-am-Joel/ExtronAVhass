@@ -80,10 +80,10 @@ class DxpSim:
         self.reset_memory()
 
     def reset_memory(self) -> None:
-        """What a power cut leaves: the EDID choices, slots and HDCP authorisation go back to the factory state."""
+        """Reset what a power cut loses: the EDID choices, slots and HDCP authorisation go back to the factory state."""
         self.edid_file = dict.fromkeys(range(1, SIZE + 1), 32)
         self.hdcp_auth = dict.fromkeys(range(1, SIZE + 1), True)
-        self.slots = {n: self.factory[32] for n in range(37, 41)}
+        self.slots = dict.fromkeys(range(37, 41), self.factory[32])
 
     # -- test controls -------------------------------------------------------------------------
 
@@ -114,12 +114,12 @@ class DxpSim:
         self.drop_all()
 
     def panel_tie(self, output: int, source: int) -> None:
-        """A front-panel tie: the DXP tells verbose 1 and 3 connections with a bare Qik."""
+        """Make a front-panel tie: the DXP tells verbose 1 and 3 connections with a bare Qik."""
         self.video[output] = self.audio[output] = source
         self.event("Qik")
 
     def writes(self) -> list[str]:
-        """The commands that changed something."""
+        """Return the commands that changed something."""
         return [c for c in self.log if re.search(r"EDID|HDCP|\*[!%$&]|\*[01][BZ]|[.,]$", c) and not re.fullmatch(r"ESC[AE]\dEDID|ESCE\dHDCP|ESCE\d+EDID", c)]
 
     # -- I/O ---------------------------------------------------------------------------------------
@@ -196,7 +196,7 @@ class DxpSim:
         return f"Out{o} In{i} {({'!': 'All', '%': 'Vid', '&': 'RGB', '$': 'Aud'})[kind]}"
 
     def ties(self, table: dict[int, int], tag: str) -> str:
-        """A tie list."""
+        """Build a tie list."""
         return " ".join(str(table[o]) for o in range(1, SIZE + 1)) + " - - - - - - - -" + tag
 
     def plain(self, conn: Conn, text: str) -> None:
@@ -324,7 +324,7 @@ class DxpSim:
             send("E10")
 
     def edid(self, n: int) -> bytes:
-        """The 256 bytes of an EDID file."""
+        """Return the 256 bytes of an EDID file."""
         if n <= SIZE:
             return self.display[n]
         if n >= 37:

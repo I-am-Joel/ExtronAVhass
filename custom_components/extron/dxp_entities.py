@@ -63,12 +63,12 @@ def describe_edid(data: bytes | None) -> dict[str, Any]:
 
 
 def edid_summary(data: bytes | None) -> str:
-    """A short description such as ``EXTRON D 1280x720 @ 60 Hz`` (``Unknown`` if the EDID was not read)."""
+    """Return a short description such as ``EXTRON D 1280x720 @ 60 Hz`` (``Unknown`` if the EDID was not read)."""
     return decode(data).summary if data else "Unknown"
 
 
 def profile_lines(store: EdidStore) -> str:
-    """The saved profiles with the modes each offers, as Markdown for the Configure screen."""
+    """Return the saved profiles with the modes each offers, as Markdown for the Configure screen."""
     if not store.profiles:
         return "No EDID profiles are saved yet."
     blocks = []
@@ -195,7 +195,7 @@ class ExtronInputEdidSelect(_DxpEntity, SelectEntity):
             raise ServiceValidationError(f"Unknown EDID: {option!r}")
 
     async def _slot_for(self, name: str) -> int:
-        """The user slot that holds a profile, writing it to the first empty slot if none does."""
+        """Return the user slot that holds a profile, writing it to the first empty slot if none does."""
         client = self._dxp
         try:
             data = self._store.get(name)
@@ -399,7 +399,7 @@ class ExtronSourceSensor(ExtronEntity, BinarySensorEntity):
 
 
 def dxp_selects(entry: ExtronConfigEntry) -> list[SelectEntity]:
-    """The EDID selects: one per input and one per user slot."""
+    """Build the EDID selects: one per input and one per user slot."""
     client = entry.runtime_data.client
     selects: list[SelectEntity] = [ExtronInputEdidSelect(entry, n) for n in range(1, client.inputs + 1)]
     if client.supports_edid_files:
@@ -408,7 +408,7 @@ def dxp_selects(entry: ExtronConfigEntry) -> list[SelectEntity]:
 
 
 def dxp_switches(entry: ExtronConfigEntry) -> list[SwitchEntity]:
-    """The HDCP authorisation switches (off the list of entities until you enable them)."""
+    """Build the HDCP authorisation switches (off the list of entities until you enable them)."""
     return [ExtronHdcpSwitch(entry, n) for n in range(1, entry.runtime_data.client.inputs + 1)]
 
 
@@ -421,5 +421,5 @@ def dxp_sensors(entry: ExtronConfigEntry) -> list[SensorEntity]:
 
 
 def dxp_binary_sensors(entry: ExtronConfigEntry) -> list[BinarySensorEntity]:
-    """A source-present flag per input."""
+    """Build a source-present flag per input."""
     return [ExtronSourceSensor(entry, n) for n in range(1, entry.runtime_data.client.inputs + 1)]

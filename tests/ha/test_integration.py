@@ -77,7 +77,7 @@ async def call(hass: HomeAssistant, domain: str, service: str, **data) -> None:
 
 
 async def press_to_arm(hass: HomeAssistant, button: str) -> None:
-    """A double-press button's first press shows the pop-up warning and arms it."""
+    """Press a double-press button once: the first press shows the pop-up warning and arms it."""
     with pytest.raises(HomeAssistantError, match=r"Press the button again within 10 seconds"):
         await hass.services.async_call("button", "press", {"entity_id": button}, blocking=True)
 

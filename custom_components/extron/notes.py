@@ -13,7 +13,7 @@ def _join(*lines: str) -> str:
 SERIAL = "Serial settings 9600, 8 data bits, no parity, 1 stop bit, no flow control."
 
 DSC301 = _join(
-    
+
         SERIAL,
         "Tested as working on firmware 1.02.",
         "Picture, size and position settings belong to the selected input and are available only while it has a signal.",
@@ -25,14 +25,14 @@ DSC301 = _join(
 )
 
 IN1508 = _join(
-    
+
         SERIAL,
         "Tested as working on firmware 2.25.",
         "Picture settings belong to the selected input.",
 )
 
 MATRIX = _join(
-    
+
         "Over Ethernet the default port is 23; through a serial bridge use its address and port, with the serial settings 9600, 8 data bits, no parity, 1 stop bit, no flow control.",
         "Tested as working on a MAV Plus 1616 SVA and a MAV Plus 2424 (firmware V2.03).",
         'Preset descriptions are kept in Home Assistant only; nothing is written to the unit.',

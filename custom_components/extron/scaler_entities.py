@@ -88,7 +88,7 @@ async def setup_scaler_switches(
 async def setup_scaler_sensors(
     entry: ExtronConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    """The detected signal standard, firmware version and part number."""
+    """Add the detected signal standard, firmware version and part number."""
     entities: list[SensorEntity] = [ScalerStandardSensor(entry)]
     banner = entry.runtime_data.client.banner
     for key, name, icon in (

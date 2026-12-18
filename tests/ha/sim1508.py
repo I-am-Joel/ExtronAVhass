@@ -93,7 +93,7 @@ class Sim1508:
             writer.close()
 
     def writes(self) -> list[str]:
-        """The logged commands that change something."""
+        """Return the logged commands that change something."""
         return [c for c in self.log if not re.fullmatch(r"[A-Z=!^:;()/@]|\d+#|[NQI]", c)]
 
     # -- commands -----------------------------------------------------------------------------
@@ -192,7 +192,7 @@ class Sim1508:
         return say(writer, "E10")
 
     def change_input(self, number: int) -> None:
-        """What the unit does by itself when another input is selected."""
+        """Do what the unit does by itself when another input is selected."""
         self.input = number
         self.amute = 0
         self.freeze = 0
