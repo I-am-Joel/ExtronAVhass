@@ -5,6 +5,8 @@ changes made in the integration or on a device's front panel, its web page or an
 are synchronised in real time.
 Included with the integration is a custom-built dashboard card for switchers and matrices.
 
+<img width="1762" alt="Extron-panel-dashboard-card" src="https://github.com/user-attachments/assets/36d21f10-d8ca-498a-8960-de057edf1d04" />
+
 > **Status:** Written from live probes and real-world tests of four units: an **Extron MAV
 > Plus 2424 AV** (firmware 2.03, Ethernet), an **Extron MAV Plus 1616**
 > (firmware 1.06, serial port through an Ethernet to serial bridge) an
@@ -96,6 +98,8 @@ The input and output **Group** selects, the **Save / Clear preset** buttons and 
 together; unticking turns them all off again (including any you had switched on
 by hand).
 
+<img width="1172" alt="Extron-configure-menu" src="https://github.com/user-attachments/assets/ec283cbb-b1d2-4308-afaf-3f7ff2a75540" />
+
 ## Resets
 
 Three buttons reset one kind of setting on every input or output at once.
@@ -116,6 +120,8 @@ If a selected preset is blank, Save acts first time. If a selected preset is fil
 the button, a notification appears and the button's `armed` attribute turns
 on. A second press within 10 seconds completes the action.
 
+<img width="1178" alt="Extron-configure-presets" src="https://github.com/user-attachments/assets/1eea0464-3a85-4d56-9189-d9c69542f885" />
+
 ## Names
 
 Open the integration and choose **Configure** to edit four lists, one name per
@@ -126,6 +132,12 @@ default. All settings tested were reported by devices in real time so the full r
 
 If you rename an input on the device itself you'll need to reload the integration to pick up
 the new name in Home Assistant.
+
+<img width="1180" alt="Extron-configure-names" src="https://github.com/user-attachments/assets/18f4ea13-a8d4-4007-9228-31f5149c18b2" />
+
+##EDID
+
+Advanced EDID controls are exposed. Each input can be set to an EDID that either matches that of a specified output or explicitly set to a resolution, frequency and audio configuration from one of the device's preset options. In addition, custom EDIDs that have been separately stored on the device can also be recalled.
 
 ## Presentation scaler (tested on an IN1508)
 
@@ -145,6 +157,8 @@ Presentation scalers show entities relevant to their functionality:
 | Signal standard | `sensor` | The video standard the unit detects (None, NTSC 3.58, NTSC 4.43, PAL or SECAM). Diagnostic. |
 | Firmware, part number, Connection | `sensor` / `binary_sensor` | Diagnostic. |
 
+<img width="848" alt="Extron-configure-dsc301" src="https://github.com/user-attachments/assets/ca8add09-c7da-48c1-b7ad-9e518c13059d" />
+
 From testing:
 
 * Colour is offered on inputs 1 to 4 only. The unit refuses **Tint** while the
@@ -152,6 +166,8 @@ From testing:
 * Mutes and freeze are dynamically changed on the device. The video output mutes itself when
   the selected input has no signal and choosing a different input clears audio
   mute and freeze. The integration reads them again after every input change.
+
+<img width="850" alt="Extron-dsc301-controls" src="https://github.com/user-attachments/assets/a3418024-0282-4181-a465-ff9de8df31a1" />
 
 ## Limitations
 
@@ -192,7 +208,8 @@ The card reads the integration's Status sensor and calls the integration's actio
 - **LOCK** locks the virtual panel of the specific display on which it is pressed. This status is held in that browser and survives a reload. This means that a wall panel can be protected from accidental button presses. It does not alter the unit's own front panel lock or other instances of the dashboard card. Hold the button for three seconds to lock or unlock. A normal tap only shows `HOLD FOR 3 SECONDS TO LOCK`, so an accidental touch cannot un/lock the panel. The window then shows `PANEL LOCKED` or `PANEL UNLOCKED`.
 - Press and hold any button on a touch screen to see its long name in the status window.
 - **Powered off.** When the device is powered off or not reachable by the integration, the card's lights and seven segment displays go dark and the window shows `OFFLINE`. The panel will light back up and show the latest routing once power and/or the connection is restored.
-<img width="1010" alt="Define up to six of your own custom buttons" src="https://github.com/user-attachments/assets/d875dd4d-0fab-478b-b283-6bfb9c39120f" />
+
+<img width="2058" alt="Extron-panel-config-setup" src="https://github.com/user-attachments/assets/fa15b521-3d6e-4b6f-8930-f5ae4ac7054a" />
 
 ## Setting it up
 
@@ -206,6 +223,10 @@ In the card editor, choose the unit's **Status** sensor (for example `sensor.din
 | Button names | Short (four-character) and long names for video and audio inputs and outputs (the output lists are hidden for a single-output unit). Short labels can be blank. Each list has a paste box (one name per line) and the option to "Use the integration's names". |
 
 Names default to those defined in the integration but can be renamed in each card. A short label for a button whose integration name is still at default (eg "Input 001 Video") is left blank and the button shows only its panel number.
+
+<img width="2060" alt="Extron-panel-config-custom-buttons" src="https://github.com/user-attachments/assets/a28c7590-8ff5-49a1-bdf8-9264b50e450e" />
+<img width="2058" alt="Extron-panel-config-button-styles" src="https://github.com/user-attachments/assets/f0032d0a-ac5b-426a-9d8d-021fab417282" />
+<img width="2074" alt="Extron-panel-config-button-names" src="https://github.com/user-attachments/assets/d677dac4-1146-4431-bf8d-807cdad5cdfe" />
 
 ## Messages when the sensor cannot be used
 
