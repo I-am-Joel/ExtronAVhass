@@ -1,4 +1,3 @@
-=== FILE: .github/workflows/validate.yml
 name: "Validate"
  
 on:
@@ -34,6 +33,3 @@ jobs:
           uses: "hacs/action@main"
           with:
             category: "integration"
- 
-=== END
- 
