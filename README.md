@@ -1,4 +1,4 @@
-# Extron Matrix Switcher for Home Assistant
+# Extron AV Integration for Home Assistant
 
 Control and monitor Extron AV devices including CrossPoint / MAV Plus matrix switchers and presentation scalers from Home Assistant, with two-way status:
 changes made in the integration or on a device's front panel, its web page or another controller,
@@ -7,11 +7,10 @@ Included with the integration is a custom-built dashboard card for switchers and
 
 <img width="1762" alt="Extron-panel-dashboard-card" src="https://github.com/user-attachments/assets/36d21f10-d8ca-498a-8960-de057edf1d04" />
 
-> **Status:** Written from live probes and real-world tests of four units: an **Extron MAV
+> **Status:** Written from live probes and real-world tests of several Extron devices including an **Extron MAV
 > Plus 2424 AV** (firmware 2.03, Ethernet), an **Extron MAV Plus 1616**
 > (firmware 1.06, serial port through an Ethernet to serial bridge) an
-> **Extron IN1508** (firmware 2.25, serial through a bridge) and an **Extron DSC 301 HD** scaler. Other devices of the same type use the same instruction sets and
-> are expected to work, but have not been tested.
+> **Extron IN1508** (firmware 2.25, serial through a bridge), an **Extron DSC 301 HD** scaler and an **Extron DXP 88 HDMI**. Other devices of the same type that use the same instruction sets are expected to work, but have not been tested.
 
 ## What you get
 
@@ -135,7 +134,7 @@ the new name in Home Assistant.
 
 <img width="1180" alt="Extron-configure-names" src="https://github.com/user-attachments/assets/18f4ea13-a8d4-4007-9228-31f5149c18b2" />
 
-##EDID
+## EDID
 
 Advanced EDID controls are exposed. Each input can be set to an EDID that either matches that of a specified output or explicitly set to a resolution, frequency and audio configuration from one of the device's preset options. In addition, custom EDIDs that have been separately stored on the device can also be recalled.
 
@@ -189,13 +188,13 @@ From testing:
   full refresh (adjustable in Configuration and set to 60 seconds by default).
 * The password prompt and user-level logins have not been tested on a real unit.
 
-#Extron AV Matrix dashboard card:
+# Extron AV Matrix dashboard card:
 
 Included with this integration is a Home Assistant dashboard card that shows an Extron switcher as a customisable, virtual front panel, with numerous customisations and enhancements.
 
 The card reads the integration's Status sensor and calls the integration's actions.
 
-##What it does (subject to device support).
+## What it does (subject to device support).
 
 - Routing: works for input>output/s or output>input.
 - **OFF** disconnects a chosen output. A disconnected output shows `--`.
