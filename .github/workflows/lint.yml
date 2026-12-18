@@ -1,4 +1,3 @@
-=== FILE: .github/workflows/lint.yml
 name: "Lint"
  
 on:
@@ -28,6 +27,3 @@ jobs:
  
       - name: "Run"
         run: python3 -m ruff check .
- 
-=== END
- 
