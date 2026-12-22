@@ -54,7 +54,7 @@ class ExtronVolume(ExtronEntity, NumberEntity):
         """Initialise."""
         super().__init__(entry, f"out_{output}_volume")
         self._output = output
-        self._attr_name = f"{self._data.out_audio[output - 1]} Volume (default={DEFAULT_VOLUME})"
+        self._attr_name = f"Volume: {self._data.out_audio[output - 1]} (default={DEFAULT_VOLUME})"
 
     @property
     def native_value(self) -> float | None:
@@ -80,7 +80,7 @@ class ExtronLevel(ExtronEntity, NumberEntity):
         """Initialise."""
         super().__init__(entry, f"in_{number}_level")
         self._number = number
-        self._attr_name = f"{self._data.in_audio[number - 1]} Level (default={DEFAULT_LEVEL})"
+        self._attr_name = f"Input level: {self._data.in_audio[number - 1]} (default={DEFAULT_LEVEL})"
 
     @property
     def native_value(self) -> float | None:

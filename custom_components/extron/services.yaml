@@ -161,3 +161,52 @@ delete_edid_profile:
       example: "Living room TV"
       selector:
         text:
+
+clear_preset:
+  target:
+    entity:
+      integration: extron
+      domain: media_player
+  fields:
+    preset:
+      required: true
+      example: "3"
+      selector:
+        text:
+    confirm_overwrite:
+      default: false
+      selector:
+        boolean:
+
+reset_mutes:
+  target:
+    entity:
+      integration: extron
+      domain: media_player
+  fields:
+    confirm:
+      default: false
+      selector:
+        boolean:
+
+reset_input_levels:
+  target:
+    entity:
+      integration: extron
+      domain: media_player
+  fields:
+    confirm:
+      default: false
+      selector:
+        boolean:
+
+reset_output_volumes:
+  target:
+    entity:
+      integration: extron
+      domain: media_player
+  fields:
+    confirm:
+      default: false
+      selector:
+        boolean:

@@ -14,7 +14,7 @@ import pytest
 import voluptuous as vol
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.extron.const import DOMAIN
 from custom_components.extron.presets import (
@@ -239,8 +239,8 @@ async def test_closing_configure_with_the_cross_still_reloads(hass: HomeAssistan
     await finish(hass, entry, sim)
 
 
-async def test_read_only_and_double_press_wording(hass: HomeAssistant) -> None:
-    """The pop-up names the preset and says to press again within 10 seconds."""
+async def test_guarded_button_says_what_it_will_do(hass: HomeAssistant) -> None:
+    """The guarded save button's "effect" attribute names the preset it would overwrite."""
     sim = Sim()
     entry = await setup(hass, sim, show_advanced=True)
     from .test_integration import enable_hidden
@@ -249,8 +249,11 @@ async def test_read_only_and_double_press_wording(hass: HomeAssistant) -> None:
     await entry.runtime_data.client.async_save_preset(5)
     await hass.async_block_till_done()
     save = entity_id(hass, entry, "button", "preset_5_save")
-    with pytest.raises(HomeAssistantError, match=r"Preset 5 .* is saved: saving will overwrite it .* within 10 seconds"):
-        await hass.services.async_call("button", "press", {"entity_id": save}, blocking=True)
+    from .test_integration import press_to_arm
+
+    await press_to_arm(hass, save)
+    effect = hass.states.get(save).attributes["effect"]
+    assert effect.startswith("Overwrites the saved preset 5") and "current ties" in effect
     await finish(hass, entry, sim)
 
 
@@ -297,14 +300,14 @@ async def test_dsc_status_sensor(hass: HomeAssistant) -> None:
 
 
 def test_card_and_manifest() -> None:
-    """The card ships with the integration under its own name; the manifest says 0.3.3."""
+    """The card ships with the integration under its own name; the manifest says 0.4.0."""
     card = (PACKAGE / "www" / "extronav-matrix-panel-card.js").read_text()
     assert 'const CARD_TYPE = "extronav-matrix-panel-card";' in card
     assert 'callService("extron"' in card and "kramer" not in card.lower()
     assert "I/O MODE" in card and "Show volume settings panel" in card
     assert (PACKAGE / "www" / "FONT-LICENCES.md").read_text().count("Barlow") >= 2
     manifest = json.loads((PACKAGE / "manifest.json").read_text())
-    assert manifest["version"] == "0.3.3" and "http" in manifest["after_dependencies"]
+    assert manifest["version"] == "0.4.0" and "http" in manifest["after_dependencies"]
 
 
 async def test_card_is_served_once(hass: HomeAssistant) -> None:
@@ -319,7 +322,7 @@ async def test_card_is_served_once(hass: HomeAssistant) -> None:
         await card.async_register_card(hass)
         await card.async_register_card(hass)
     hass.http.async_register_static_paths.assert_awaited_once()
-    assert add.call_count == 1 and "extronav-matrix-panel-card.js?v=0.3.3" in add.call_args.args[1]
+    assert add.call_count == 1 and "extronav-matrix-panel-card.js?v=0.4.0" in add.call_args.args[1]
 
 
 # -- the read buffer ----------------------------------------------------------------------------

@@ -521,7 +521,7 @@ class ExtronOptionsFlow(OptionsFlow):
         store = await async_get_store(self.hass)
         return self.async_show_form(
             step_id="edid_profiles",
-            data_schema=vol.Schema({}),
+            data_schema=vol.Schema({vol.Optional("back", default=True): BooleanSelector()}),
             description_placeholders={"profiles": profile_lines(store)},
         )
 
@@ -533,6 +533,6 @@ class ExtronOptionsFlow(OptionsFlow):
         notes = model_notes(self.config_entry.data.get(CONF_KIND))
         return self.async_show_form(
             step_id="about",
-            data_schema=vol.Schema({}),
+            data_schema=vol.Schema({vol.Optional("back", default=True): BooleanSelector()}),
             description_placeholders={"notes": notes},
         )

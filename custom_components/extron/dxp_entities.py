@@ -146,7 +146,7 @@ class ExtronInputEdidSelect(_DxpEntity, SelectEntity):
         """Initialise."""
         super().__init__(entry, f"in_{number}_edid_file")
         self._number = number
-        self._attr_name = f"{self._data.in_base[number - 1]} EDID"
+        self._attr_name = f"EDID: {self._data.in_base[number - 1]}"
 
     def _file_label(self, file: int) -> str:
         client = self._dxp
@@ -238,7 +238,7 @@ class ExtronSlotSelect(_DxpEntity, SelectEntity):
         """Initialise."""
         super().__init__(entry, f"slot_{slot}_profile")
         self._slot = slot
-        self._attr_name = f"EDID slot {slot}"
+        self._attr_name = f"EDID: slot {slot}"
         self._armed: tuple[str, float] | None = None
 
     @property
@@ -302,7 +302,7 @@ class ExtronHdcpSwitch(ExtronEntity, SwitchEntity):
         """Initialise."""
         super().__init__(entry, f"in_{number}_hdcp_auth")
         self._number = number
-        self._attr_name = f"{self._data.in_base[number - 1]} HDCP authorisation"
+        self._attr_name = f"HDCP: {self._data.in_base[number - 1]}"
 
     @property
     def is_on(self) -> bool | None:
@@ -328,7 +328,7 @@ class ExtronEdidSensor(_DxpEntity, SensorEntity):
         """Initialise."""
         super().__init__(entry, f"in_{number}_edid")
         self._number = number
-        self._attr_name = f"{self._data.in_base[number - 1]} EDID in use"
+        self._attr_name = f"EDID: {self._data.in_base[number - 1]} in use"
 
     @property
     def _file(self) -> int | None:
@@ -368,7 +368,7 @@ class ExtronDisplaySensor(_DxpEntity, SensorEntity):
         """Initialise."""
         super().__init__(entry, f"out_{number}_display")
         self._number = number
-        self._attr_name = f"{self._data.out_base[number - 1]} Display"
+        self._attr_name = f"Display: {self._data.out_base[number - 1]}"
 
     @property
     def native_value(self) -> str | None:
@@ -390,7 +390,7 @@ class ExtronSourceSensor(ExtronEntity, BinarySensorEntity):
         """Initialise."""
         super().__init__(entry, f"in_{number}_source")
         self._number = number
-        self._attr_name = f"{self._data.in_base[number - 1]} Source present"
+        self._attr_name = f"Source: {self._data.in_base[number - 1]} present"
 
     @property
     def is_on(self) -> bool | None:

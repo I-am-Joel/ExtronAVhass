@@ -99,8 +99,8 @@ async def test_all_outputs_select(hass: HomeAssistant) -> None:
     await finish(hass, entry, sim)
 
 
-async def test_resets_press_twice_and_reread(hass: HomeAssistant) -> None:
-    """Each reset arms on the first press, acts on the second, and the state is read again."""
+async def test_resets_are_guarded_and_reread(hass: HomeAssistant) -> None:
+    """Each reset waits for the guard, acts on one press, and the state is read again."""
     sim = Sim()
     entry = await setup(hass, sim, show_advanced=True)
     await enable_hidden(hass, entry)
@@ -109,13 +109,15 @@ async def test_resets_press_twice_and_reread(hass: HomeAssistant) -> None:
     sim.volume[5] = 40
     for key in ("reset_mutes", "reset_input_levels", "reset_output_volumes"):
         button = entity_id(hass, entry, "button", key)
-        await press_to_arm(hass, button)
-        assert hass.states.get(button).attributes["armed"] is True
-    assert not [w for w in sim.writes() if w.endswith(("ZZ", "ZA", "ZV"))]  # nothing sent yet
+        assert hass.states.get(button).state == "unavailable"  # guard off
+        await call(hass, "button", "press", entity_id=button)  # skipped: the guard is off
+    assert not [w for w in sim.writes() if w.endswith(("ZZ", "ZA", "ZV"))]  # nothing sent
     for key in ("reset_mutes", "reset_input_levels", "reset_output_volumes"):
         button = entity_id(hass, entry, "button", key)
+        await press_to_arm(hass, button)
+        assert hass.states.get(button).attributes["armed"] is True
         await call(hass, "button", "press", entity_id=button)
-        assert hass.states.get(button).attributes["armed"] is False
+        assert hass.states.get(button).state == "unavailable"
     assert not any(sim.vmute.values()) and not any(sim.amute.values())
     assert sim.gain[5] == 0 and sim.volume[5] == 64
     # The unit said nothing to other connections, so the integration read it all again.
@@ -126,7 +128,7 @@ async def test_resets_press_twice_and_reread(hass: HomeAssistant) -> None:
 
 
 async def test_resets_are_on_by_default(hass: HomeAssistant) -> None:
-    """From 0.2.2 all three reset buttons are on, each named with its double press."""
+    """From 0.2.2 all three reset buttons are on, each named as a guarded action."""
     sim = Sim()
     entry = await setup(hass, sim)
     from homeassistant.helpers import entity_registry as er
@@ -137,9 +139,9 @@ async def test_resets_are_on_by_default(hass: HomeAssistant) -> None:
     registry = er.async_get(hass)
     assert registry.async_get(item).disabled_by is None
     for key, name in (
-        ("reset_mutes", "Reset all mutes (double press)"),
-        ("reset_input_levels", "Reset all input levels (double press)"),
-        ("reset_output_volumes", "Reset all output volumes (double press)"),
+        ("reset_mutes", "Guarded: reset all mutes"),
+        ("reset_input_levels", "Guarded: reset all input levels"),
+        ("reset_output_volumes", "Guarded: reset all output volumes"),
     ):
         state = state_of(hass, entry, "button", key)
         assert state.attributes["friendly_name"].endswith(name)

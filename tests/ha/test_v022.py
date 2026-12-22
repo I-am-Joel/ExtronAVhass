@@ -296,12 +296,14 @@ async def test_dsc_user_presets(hass: HomeAssistant) -> None:
     assert "1*2," in sim.log and sim.presets[3][2] is not None
     assert state_of(hass, entry, "button", "dsc_preset_2_recall").state != "unavailable"
     before = list(sim.log)
-    await press_to_arm(hass, save1)  # saved: only arms, with the pop-up warning
+    assert hass.states.get(save1).state == "unavailable"  # saved: guarded
     assert sim.log == before or "1*1," not in sim.log[len(before) :]
+    await press_to_arm(hass, save1)
     assert hass.states.get(save1).attributes["armed"] is True
+    assert "overwrites the saved user preset 1" in hass.states.get(save1).attributes["effect"].lower()
     await call(hass, "button", "press", entity_id=save1)
-    assert "1*1," in sim.log and hass.states.get(save1).attributes["armed"] is False
-    assert "(double press if saved)" in hass.states.get(save1).attributes["friendly_name"]
+    assert "1*1," in sim.log and hass.states.get(save1).state == "unavailable"  # the guard went off again
+    assert hass.states.get(save1).attributes["friendly_name"].endswith("Guarded: save user preset 1")
     await finish_dsc(hass, entry, sim)
 
 

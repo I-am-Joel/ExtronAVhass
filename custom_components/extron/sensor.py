@@ -189,7 +189,7 @@ DESCRIPTIONS: tuple[ExtronSensorDescription, ...] = (
     ExtronSensorDescription(
         key="clock",
         source="info",
-        name="Unit clock",
+        name="Clock: unit time",
         icon="mdi:clock-outline",
         entity_category=EntityCategory.DIAGNOSTIC,
         convert=_clock_to_text,
@@ -348,7 +348,7 @@ class ExtronPresetSensor(ExtronEntity, SensorEntity):
         """Initialise."""
         super().__init__(entry, f"preset_{preset}")
         self._preset = preset
-        self._attr_name = f"Preset {preset}"
+        self._attr_name = f"Preset: contents {preset}"
 
     @property
     def native_value(self) -> str | None:

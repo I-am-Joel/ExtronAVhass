@@ -9,16 +9,84 @@ from typing import Any
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import CALLBACK_TYPE, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.event import async_call_later
 
-from .const import CONFIRM_SECONDS, CONFIRM_SUFFIX, DOMAIN, SOURCE_NONE
+from .const import CONFIRM_SECONDS, DOMAIN, SOURCE_NONE
 from .in1508 import Extron1508Client
 from .presets import summarise_routes
 from .protocol import ExtronClient, ExtronError, ExtronReadOnlyError
+
+
+def reset_effect(client: Any, key: str) -> str:
+    """Say what one of the three resets does (shown on its button, and in the action's refusal)."""
+    if key == "reset_mutes":
+        if client.audio_present:
+            return "unmute the video and audio of every output"
+        return "unmute the video of every output"
+    if key == "reset_input_levels":
+        return "set every audio input level back to 0 dB"
+    return (
+        "set the volume of every output to 64 (the top of the unit's scale, full volume), "
+        "which could be suddenly loud"
+    )
+
+
+class Guard:
+    """The "guarded actions" switch's state for one unit: on for ``CONFIRM_SECONDS``, then off again.
+
+    A guarded button (a reset, or the overwrite or clear of a saved preset) is only available
+    while this is on, so one press then does the action and nothing is shown as an error. The
+    guard also switches itself off as soon as a guarded action has been carried out.
+    """
+
+    def __init__(self) -> None:
+        """Initialise (off)."""
+        self.on = False
+        self._cancel: CALLBACK_TYPE | None = None
+        self._listeners: list[CALLBACK_TYPE] = []
+
+    def add_listener(self, listener: CALLBACK_TYPE) -> CALLBACK_TYPE:
+        """Call ``listener`` whenever the guard changes; return the function that stops this."""
+        self._listeners.append(listener)
+
+        @callback
+        def remove() -> None:
+            if listener in self._listeners:
+                self._listeners.remove(listener)
+
+        return remove
+
+    def _changed(self) -> None:
+        for listener in list(self._listeners):
+            listener()
+
+    def _stop_timer(self) -> None:
+        if self._cancel is not None:
+            self._cancel()
+            self._cancel = None
+
+    def turn_on(self, hass: HomeAssistant) -> None:
+        """Allow guarded actions for ``CONFIRM_SECONDS`` (pressing again restarts the time)."""
+        self._stop_timer()
+        self.on = True
+        self._cancel = async_call_later(hass, CONFIRM_SECONDS, self._timed_out)
+        self._changed()
+
+    def turn_off(self) -> None:
+        """Stop allowing guarded actions."""
+        self._stop_timer()
+        if self.on:
+            self.on = False
+            self._changed()
+
+    @callback
+    def _timed_out(self, _now: datetime) -> None:
+        self._cancel = None
+        self.turn_off()
 
 
 @dataclass
@@ -41,6 +109,7 @@ class ExtronData:
     unit_store: Any = None  # what the unit last reported (see unit_store.py)
     edid_store: Any = None  # saved EDID profiles (a DXP only)
     started_offline: bool = False  # set up from the saved layout because the unit was not answering
+    guard: Guard = field(default_factory=Guard)
 
 
 @dataclass
@@ -55,6 +124,7 @@ class ScalerData:
     applied_options: dict = field(default_factory=dict)
     unit_store: Any = None
     started_offline: bool = False
+    guard: Guard = field(default_factory=Guard)
 
 
 type ExtronConfigEntry = ConfigEntry[ExtronData | ScalerData]
@@ -147,80 +217,56 @@ class ExtronEntity(Entity):
 
 
 class DoublePressButton(ExtronEntity, ButtonEntity):
-    """A button that needs two presses within a few seconds (``CONFIRM_SECONDS``).
+    """A guarded button: it is available only while the unit's "Guarded: 0. Unguard for 10 seconds?" switch is on.
 
-    The first press arms it and Home Assistant shows the warning as an error pop-up, so nothing
-    happens by accident; a second press within the time carries the action out. This is the
-    same behaviour, with the same wording, as the Kramer integration's double-press buttons.
-    The ``armed`` attribute says whether the next press will go ahead.
+    One press then carries the action out and switches the guard off again, so nothing is
+    shown as an error and an accidental press (or an automation that was never meant to) does
+    nothing while the guard is off. A button for a preset only needs the guard when the preset
+    is already saved. The ``armed`` attribute says whether the guard is on.
     """
-
-    _warning = ""
 
     def __init__(self, entry: ExtronConfigEntry, key: str) -> None:
         """Initialise."""
         super().__init__(entry, key)
-        self._armed = False
-        self._expire: CALLBACK_TYPE | None = None
+        self._guard: Guard = self._data.guard
 
     @property
     def armed(self) -> bool:
-        """Whether the first press was made and the time has not run out."""
-        return self._armed
+        """Whether guarded actions are allowed at the moment."""
+        return self._guard.on
+
+    @property
+    def available(self) -> bool:
+        """Answering, and either guarded actions are allowed or this press needs no guard."""
+        return super().available and (self._guard.on or not self._needs_confirmation())
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Show whether the button is waiting for its second press."""
+        """Show whether guarded actions are allowed."""
         return {"armed": self.armed}
 
-    async def async_will_remove_from_hass(self) -> None:
-        """Stop the timer."""
-        self._cancel_expiry()
-
-    def _cancel_expiry(self) -> None:
-        if self._expire is not None:
-            self._expire()
-            self._expire = None
-
-    @callback
-    def _expired(self, _now: datetime) -> None:
-        self._expire = None
-        self._armed = False
-        self.async_write_ha_state()
-
-    def _arm(self) -> None:
-        self._armed = True
-        self._cancel_expiry()
-        self._expire = async_call_later(self.hass, CONFIRM_SECONDS, self._expired)
-        self.async_write_ha_state()
-
-    def _disarm(self) -> None:
-        self._armed = False
-        self._cancel_expiry()
-        self.async_write_ha_state()
+    async def async_added_to_hass(self) -> None:
+        """Follow the unit and the guard."""
+        await super().async_added_to_hass()
+        self.async_on_remove(self._guard.add_listener(self.async_write_ha_state))
 
     def _needs_confirmation(self) -> bool:
-        """Whether this press must be confirmed (a preset button only asks about a saved preset)."""
+        """Whether this press needs the guard on (a preset button only does for a saved preset)."""
         return True
-
-    def _warning_text(self) -> str:
-        """Return what the first press says (a button that names a preset overrides this)."""
-        return self._warning
 
     async def _act(self) -> None:
         raise NotImplementedError
 
     async def async_press(self) -> None:
-        """First press: arm and show the warning. A second press within the time: act."""
+        """Carry the action out (the guard is checked here too, in case the press came from a script)."""
         self._ensure_writable()
-        if not self._needs_confirmation() or self.armed:
-            self._disarm()
-            await self._act()
-            return
-        self._arm()
-        raise HomeAssistantError(
-            f"{self._warning_text()} {CONFIRM_SUFFIX.format(seconds=CONFIRM_SECONDS)}"
-        )
+        if self._needs_confirmation():
+            if not self._guard.on:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="guard_off"
+                )
+            self._guard.turn_off()
+        await self._act()
 
 
 def preset_attributes(entry: ExtronConfigEntry, preset: int) -> dict[str, Any]:

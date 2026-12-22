@@ -106,11 +106,17 @@
       },
       "about": {
         "title": "Configure › About this model",
-        "description": "{notes}\n\nSelect Submit to go back to the menu."
+        "description": "{notes}\n\nSelect Submit to go back to the menu.",
+        "data": {
+          "back": "Back to the menu"
+        }
       },
       "edid_profiles": {
         "title": "Configure › EDID profiles",
-        "description": "{profiles}\n\nProfiles are kept in Home Assistant only. Save one with the Save EDID profile action; a user slot is written by choosing a profile on its EDID slot control. Select Submit to go back to the menu."
+        "description": "{profiles}\n\nProfiles are kept in Home Assistant only. Save one with the Save EDID profile action; a user slot is written by choosing a profile on its EDID slot control. Select Submit to go back to the menu.",
+        "data": {
+          "back": "Back to the menu"
+        }
       }
     },
     "error": {
@@ -129,6 +135,9 @@
   "exceptions": {
     "read_only": {
       "message": "This unit is set to read-only. Turn that off with Reconfigure to make changes."
+    },
+    "guard_off": {
+      "message": "Guarded actions are not switched on. Turn on \"Guarded: 0. Unguard for 10 seconds?\" first."
     }
   },
   "services": {
@@ -249,6 +258,50 @@
         "name": {
           "name": "Name",
           "description": "The profile to forget."
+        }
+      }
+    },
+    "clear_preset": {
+      "name": "Clear preset",
+      "description": "Erases a saved preset. Takes the preset number.",
+      "fields": {
+        "preset": {
+          "name": "Preset",
+          "description": "The preset's number or its description."
+        },
+        "confirm_overwrite": {
+          "name": "Confirm overwrite",
+          "description": "Must be on to erase a preset that is already saved."
+        }
+      }
+    },
+    "reset_mutes": {
+      "name": "Reset mutes",
+      "description": "Unmutes the video and audio of every output on the chosen unit.",
+      "fields": {
+        "confirm": {
+          "name": "Confirm",
+          "description": "Must be ticked for this action to run."
+        }
+      }
+    },
+    "reset_input_levels": {
+      "name": "Reset input levels",
+      "description": "Sets every audio input level back to 0 dB.",
+      "fields": {
+        "confirm": {
+          "name": "Confirm",
+          "description": "Must be ticked for this action to run."
+        }
+      }
+    },
+    "reset_output_volumes": {
+      "name": "Reset output volumes",
+      "description": "Sets the volume of every output to 64, full volume, which could be suddenly loud.",
+      "fields": {
+        "confirm": {
+          "name": "Confirm",
+          "description": "Must be ticked for this action to run."
         }
       }
     }

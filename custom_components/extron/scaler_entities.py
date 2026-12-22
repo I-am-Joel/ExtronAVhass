@@ -36,11 +36,11 @@ PIP_BY_LABEL = {label: number for number, label in PIP_SIZES.items()}
 ASPECT_BY_LABEL = {label: number for number, label in ASPECTS.items()}
 
 PICTURE_CONTROLS = (
-    ("colour", "Colour (default=64)", "mdi:palette"),
-    ("tint", "Tint (default=64)", "mdi:palette-swatch"),
-    ("brightness", "Brightness (default=64)", "mdi:brightness-6"),
-    ("contrast", "Contrast (default=45)", "mdi:contrast-circle"),
-    ("sharpness", "Sharpness (default=64)", "mdi:image-filter-center-focus"),
+    ("colour", "Picture: colour (default=64)", "mdi:palette"),
+    ("tint", "Picture: tint (default=64)", "mdi:palette-swatch"),
+    ("brightness", "Picture: brightness (default=64)", "mdi:brightness-6"),
+    ("contrast", "Picture: contrast (default=45)", "mdi:contrast-circle"),
+    ("sharpness", "Picture: sharpness (default=64)", "mdi:image-filter-center-focus"),
 )
 
 
@@ -128,7 +128,7 @@ class ScalerInputSelect(ExtronEntity, SelectEntity):
 class ScalerResolutionSelect(ExtronEntity, SelectEntity):
     """The output resolution (the refresh rate is kept where the new resolution allows it)."""
 
-    _attr_name = "Output resolution"
+    _attr_name = "Output: resolution"
     _attr_icon = "mdi:monitor-screenshot"
     _attr_options: ClassVar[list[str]] = list(RESOLUTIONS.values())
 
@@ -151,7 +151,7 @@ class ScalerResolutionSelect(ExtronEntity, SelectEntity):
 class ScalerRateSelect(ExtronEntity, SelectEntity):
     """The output refresh rate. Each resolution allows only some rates; a refused one says which."""
 
-    _attr_name = "Refresh rate"
+    _attr_name = "Output: refresh rate"
     _attr_icon = "mdi:update"
     _attr_options: ClassVar[list[str]] = list(RATES.values())
 
@@ -237,7 +237,7 @@ class ScalerAspectSelect(ExtronEntity, SelectEntity):
 class ScalerVolume(ExtronEntity, NumberEntity):
     """The audio output volume, 0 to 100."""
 
-    _attr_name = "Volume (default=100)"
+    _attr_name = "Audio: volume (default=100)"
     _attr_mode = NumberMode.SLIDER
     _attr_native_min_value = MIN_VOLUME
     _attr_native_max_value = MAX_VOLUME
@@ -302,7 +302,7 @@ class ScalerPictureNumber(_PictureBase):
 class ScalerGain(_PictureBase):
     """The audio gain of the selected input, -50 to +9 dB."""
 
-    _attr_name = "Input gain"
+    _attr_name = "Audio: input gain"
     _attr_native_min_value = MIN_GAIN
     _attr_native_max_value = MAX_GAIN
     _attr_native_unit_of_measurement = "dB"

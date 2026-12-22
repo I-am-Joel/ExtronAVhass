@@ -7,7 +7,7 @@
  * Not written by, or endorsed by, Extron Electronics. MIT licence. Fonts: SIL Open Font Licence (see FONT-LICENCES.md).
  */
 
-const CARD_VERSION = "0.2.1";
+const CARD_VERSION = "0.3.0";
 const MSG_NOT_FOUND = "Selected sensor not found. Check that you are using the correct Extron status sensor.";
 const MSG_UNAVAILABLE = "Sensor unavailable. Check that the device and the Extron integration are online.";
 const MSG_WRONG = "Selected sensor is incorrect. The Status sensor of an Extron matrix switcher must be selected.";
@@ -61,6 +61,8 @@ function loadFonts() {
 const pad2 = (n) => (n < 10 ? `0${n}` : `${n}`);
 const isDefaultName = (name) => /^(input|output)\s*\d+(\s+(video|audio))?$/i.test(String(name || "").trim());
 const shortFrom = (name) => (!name || isDefaultName(name) ? "" : String(name).trim().slice(0, 4).trim().toUpperCase());
+/* The model as the LCD shows it: the part number the unit reports, such as "(60-882-01)", is left off. */
+const lcdModel = (model) => String(model || "").replace(/\s*\([^)]*\)\s*$/, "").trim();
 const upper = (text) => String(text == null ? "" : text).toUpperCase();
 const esc = (t) =>
   String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -110,6 +112,67 @@ function digitSvg() {
 }
 
 /* ---------------------------------------------------------------- styles */
+
+const MINI_CSS = `
+.mpanel {
+  --led: ${DEFAULT_SEGMENT};
+  --panel-top: #343a44; --panel-bottom: #282d35; --panel-edge: #12151a; --lettering: #c9ced4;
+  --btn: #ebe7db; --btn-low: #c4bfae; --lcd-bg: #a8c43a; --lcd-ink: #1f2a12;
+  position: relative; width: 100%; padding: 16px 18px 10px; border-radius: 4px;
+  background: linear-gradient(var(--panel-top), var(--panel-bottom));
+  box-shadow: 0 0 0 2px var(--panel-edge), 0 6px 14px rgba(0, 0, 0, .45);
+  font-family: "ExtronAV Barlow Semi Condensed", "Arial Narrow", Arial, sans-serif; font-weight: 600;
+  color: var(--lettering); touch-action: manipulation;
+}
+.mpanel .screw { width: 8px; height: 8px; }
+.mpanel .screw.tl { left: 5px; top: 5px; } .mpanel .screw.bl { left: 5px; bottom: 5px; }
+.mpanel .screw.tr { right: 5px; top: 5px; } .mpanel .screw.br { right: 5px; bottom: 5px; }
+.mrow { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.mcap { font-size: 13px; letter-spacing: .12em; white-space: nowrap; }
+.mlcd {
+  flex: 1; min-width: 0; height: 30px; padding: 4px 10px; border-radius: 3px; overflow: hidden;
+  background: radial-gradient(ellipse at 50% 40%, #c4dc4a, var(--lcd-bg) 60%, #7e9a28);
+  box-shadow: inset 0 0 0 2px #11140d, inset 0 2px 6px rgba(0, 0, 0, .35);
+  color: var(--lcd-ink); font: 400 15px/22px "ExtronAV Share Tech Mono", "Courier New", monospace; letter-spacing: .04em;
+  text-transform: uppercase; white-space: nowrap; text-overflow: ellipsis;
+}
+.mmsg { display: block; overflow: hidden; text-overflow: ellipsis; }
+.msel {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: 44px; padding: 0 12px;
+  border: 0; border-radius: 6px; cursor: pointer; text-align: left;
+  background: linear-gradient(#f3f0e6, var(--btn) 55%, var(--btn-low));
+  box-shadow: 0 0 0 2px #14171c, 0 2px 4px rgba(0, 0, 0, .5);
+  color: #2a2c30; font: 600 16px "ExtronAV Barlow Semi Condensed", "Arial Narrow", Arial, sans-serif; letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.mtxt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.marr { flex: none; font-size: 14px; }
+.msel:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.msel:disabled { cursor: not-allowed; opacity: .6; }
+.mpop {
+  padding: 6px; border: 0; border-radius: 6px; background: #1b1f26; color: #c9ced4; overflow: visible;
+  box-shadow: 0 0 0 2px #14171c, 0 8px 18px rgba(0, 0, 0, .55);
+  font: 600 15px "ExtronAV Barlow Semi Condensed", "Arial Narrow", Arial, sans-serif; letter-spacing: .04em;
+}
+.mpop.fb { display: none; position: absolute; left: 18px; right: 18px; z-index: 5; }
+.mpop.fb.open { display: block; }
+.mfilter {
+  display: block; width: 100%; height: 34px; margin: 0 0 6px; padding: 0 10px; border: 0; border-radius: 4px;
+  background: #0f1216; color: #e8ebef; font: inherit; letter-spacing: .04em;
+}
+.mfilter:focus-visible { outline: 2px solid #a8c43a; }
+.mlist { overflow-y: auto; max-height: 220px; }
+.mopt { padding: 8px 10px; border-radius: 4px; cursor: pointer; text-transform: uppercase; }
+.mopt.hl { background: #a8c43a; color: #1f2a12; }
+.mopt.cur::before { content: "\\2022  "; }
+.mnone { padding: 8px 10px; opacity: .7; }
+.mfoot {
+  margin-top: 12px; padding-top: 6px; border-top: 2px solid #d0312b; display: flex; justify-content: flex-end;
+  font-family: "ExtronAV Barlow", Arial, sans-serif; font-size: 12px; font-weight: 700; letter-spacing: .03em;
+  color: var(--lettering); line-height: 1; min-height: 12px;
+}
+.mpanel.offline .mlcd { background: #1c2411; color: #b6d23c; box-shadow: inset 0 0 0 2px #0a0c07; }
+`;
 
 const CSS = `
 :host { display: block; }
@@ -239,8 +302,8 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
     this._entryTimer = null;
     this._entryBusy = false;
     this._holdBtn = null;
-    this._presetPick = null; // preset waiting for TAKE
-    this._userPending = null; // user button waiting for TAKE
+    this._presetPick = null; // preset waiting for ENTER
+    this._userPending = null; // user button waiting for ENTER
     this._userState = {}; // index -> "running" | "done" | "error"
     this._bk = "video"; // layer shown in breakaway
     this._modeOverride = null;
@@ -256,6 +319,10 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
     this._layers = { video: true, audio: true }; // I/O MODE: which layers a press changes
     this._outSet = new Set(); // the outputs picked for the input chosen first
     this._levelIn = null; // the input chosen (with no output selected) for INPUT LEVEL
+    this._mini = null; // the Mini card's elements
+    this._miniMsg = ""; // an error the Mini card shows for a few seconds
+    this._miniBusy = false; // a route is being sent
+    this._miniTimer = null;
   }
 
   /* ------------------------------------------------ Home Assistant hooks */
@@ -269,7 +336,7 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
       const a = hass.states[id].attributes || {};
       return id.startsWith("sensor.") && isExtronMatrix(a);
     });
-    return { type: `custom:${CARD_TYPE}`, entity: found || "" };
+    return { type: `custom:${CARD_TYPE}`, entity: found || "", card_type: "full" };
   }
 
   getCardSize() {
@@ -304,6 +371,10 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
       hold_time: hold >= 0.3 && hold <= 3 ? hold : 0.8,
       lock_hold_time: lockHold >= 1 && lockHold <= 10 ? lockHold : 3,
       cancel_after: cancelAfter >= 3 && cancelAfter <= 60 ? cancelAfter : 10,
+      card_type: config.card_type === "mini" ? "mini" : "full",
+      mini_show_lcd: config.mini_show_lcd !== false,
+      mini_show_name: config.mini_show_name !== false,
+      mini_name: config.mini_name == null ? "" : String(config.mini_name),
       show_window: config.show_window !== false,
       show_segments: config.show_segments !== false,
       segment_color: config.segment_color || DEFAULT_SEGMENT,
@@ -334,7 +405,8 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
   }
 
   disconnectedCallback() {
-    [this._idleTimer, this._scrollTimer, this._errTimer, this._holdTimer, this._entryTimer, this._waitTimer].forEach(clearTimeout);
+    [this._idleTimer, this._scrollTimer, this._errTimer, this._holdTimer, this._entryTimer, this._waitTimer, this._miniTimer].forEach(clearTimeout);
+    this._miniClose(false);
   }
 
   /* ------------------------------------------------ unit data */
@@ -359,7 +431,7 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
 
   _remember(u) {
     const keep = {
-      model: u.model, firmware: u.firmware, inputs: u.inputs, outputs: u.outputs, modes: u.modes, audio: u.audio, volume: u.volume,
+      model: u.model, name: u.name, firmware: u.firmware, inputs: u.inputs, outputs: u.outputs, modes: u.modes, audio: u.audio, volume: u.volume,
       off: u.off, slots: u.slots, vin: u.vin, ain: u.ain, vout: u.vout, aout: u.aout,
     };
     const text = JSON.stringify(keep);
@@ -378,7 +450,7 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
       keep = null;
     }
     const generic = {
-      model: "", firmware: "", inputs: 8, outputs: 8, modes: false, audio: false, volume: false, off: false, slots: 0,
+      model: "", name: "", firmware: "", inputs: 8, outputs: 8, modes: false, audio: false, volume: false, off: false, slots: 0,
       vin: [], ain: [], vout: [], aout: [],
     };
     const k = keep && Number(keep.inputs) > 0 && Number(keep.outputs) > 0 ? { ...generic, ...keep } : generic;
@@ -397,6 +469,7 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
     return {
       ok: !!s && "video_routes" in a,
       model: a.model || "",
+      name: a.name || "",
       firmware: a.firmware || "",
       inputs,
       outputs,
@@ -460,12 +533,242 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
   _idleText(u) {
     if (!this._online()) return "OFFLINE";
     if (this._locked) return "PANEL LOCKED";
-    return upper(u.firmware ? `${u.model} FIRMWARE ${u.firmware}` : u.model);
+    const model = lcdModel(u.model);
+    return upper(u.firmware ? `${model} FIRMWARE ${u.firmware}` : model);
   }
 
   _deviceId() {
     const reg = this._hass && this._hass.entities && this._hass.entities[this._config.entity];
     return reg && reg.device_id;
+  }
+
+
+  /* ------------------------------------------------ the Mini card: one drop-down that routes every output */
+
+  _miniNames(u) {
+    return Array.from({ length: u.inputs }, (_, i) => this._name(u, "video", "in", i).long);
+  }
+
+  /* Where every output (video and, if the unit has it, audio) is tied: an input number, 0 for none, or "mixed". */
+  _miniSource(u) {
+    const routes = [];
+    for (let o = 0; o < u.outputs; o++) {
+      routes.push(this._routeOf(u, "video", o));
+      if (u.audio) routes.push(this._routeOf(u, "audio", o));
+    }
+    if (!routes.length || routes.some((r) => r == null) || routes.some((r) => r !== routes[0])) return "mixed";
+    return routes[0];
+  }
+
+  _refreshMini(u) {
+    const c = this._config;
+    const names = this._miniNames(u);
+    const sig = JSON.stringify(["mini", names, c.mini_show_lcd, c.mini_show_name]);
+    if (sig !== this._sig) {
+      this._sig = sig;
+      this._els = null;
+      this._miniClose(false);
+      this._buildMini(names);
+    }
+    this._paintMini(u, names);
+  }
+
+  _buildMini(names) {
+    const c = this._config;
+    this._miniList = names;
+    const fb = typeof HTMLElement.prototype.showPopover === "function" ? "" : " fb";
+    this._root.innerHTML =
+      `<style>${CSS}${MINI_CSS}</style>` +
+      '<div class="wrap"><section class="mpanel" aria-label="Input selector">' +
+      '<i class="screw tl"></i><i class="screw tr"></i><i class="screw bl"></i><i class="screw br"></i>' +
+      (c.mini_show_lcd
+        ? '<div class="mrow"><span class="mcap">ALL OUTPUTS:</span><div class="mlcd" role="status" aria-live="polite"><span class="mmsg"></span></div></div>'
+        : "") +
+      '<button type="button" class="msel" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Input for all outputs">' +
+      '<span class="mtxt"></span><span class="marr" aria-hidden="true">&#9662;</span></button>' +
+      `<div class="mpop${fb}" popover="auto"><input type="text" class="mfilter" placeholder="Type to filter" aria-label="Filter inputs" autocomplete="off" spellcheck="false"><div class="mlist" role="listbox"></div></div>` +
+      (c.mini_show_name ? '<div class="mfoot"></div>' : "") +
+      "</section></div>";
+    const q = (sel) => this._root.querySelector(sel);
+    this._mini = {
+      panel: q(".mpanel"),
+      msg: q(".mmsg"),
+      trig: q(".msel"),
+      txt: q(".mtxt"),
+      pop: q(".mpop"),
+      filter: q(".mfilter"),
+      list: q(".mlist"),
+      foot: q(".mfoot"),
+    };
+    const m = this._mini;
+    this._miniHl = 0;
+    m.trig.addEventListener("click", () => (m.pop.matches(":popover-open, .open") ? this._miniClose(true) : this._miniOpen()));
+    m.pop.addEventListener("toggle", (e) => m.trig.setAttribute("aria-expanded", e.newState === "open" ? "true" : "false"));
+    m.filter.addEventListener("input", () => this._miniRender(m.filter.value));
+    m.filter.addEventListener("keydown", (e) => this._miniKey(e));
+    m.list.addEventListener("click", (e) => {
+      const opt = e.target.closest(".mopt");
+      if (opt) this._miniPick(Number(opt.dataset.n));
+    });
+  }
+
+  /* The drop-down's list: every input whose name or number contains what was typed. */
+  _miniRender(text) {
+    const m = this._mini;
+    const want = String(text || "").trim().toLowerCase();
+    const u = this._unit();
+    const cur = u.ok && this._online() ? this._miniSource(u) : null;
+    const rows = (this._miniList || [])
+      .map((name, i) => ({ n: i + 1, text: upper(name) }))
+      .filter((o) => !want || `${o.text} ${o.n}`.toLowerCase().includes(want));
+    this._miniRows = rows;
+    const at = rows.findIndex((o) => o.n === cur);
+    this._miniHl = want || at < 0 ? 0 : at;
+    m.list.innerHTML = rows.length
+      ? rows
+          .map((o, k) =>
+            `<div class="mopt${o.n === cur ? " cur" : ""}${k === this._miniHl ? " hl" : ""}" role="option" aria-selected="${o.n === cur}" data-n="${o.n}">${esc(o.text)}</div>`)
+          .join("")
+      : '<div class="mnone">No match</div>';
+    const hl = m.list.querySelector(".hl");
+    if (hl && hl.scrollIntoView) hl.scrollIntoView({ block: "nearest" });
+  }
+
+  _miniMove(by) {
+    const items = Array.from(this._mini.list.querySelectorAll(".mopt"));
+    if (!items.length) return;
+    this._miniHl = (this._miniHl + by + items.length) % items.length;
+    items.forEach((el, k) => el.classList.toggle("hl", k === this._miniHl));
+    if (items[this._miniHl].scrollIntoView) items[this._miniHl].scrollIntoView({ block: "nearest" });
+  }
+
+  _miniKey(e) {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      this._miniMove(1);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      this._miniMove(-1);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const row = (this._miniRows || [])[this._miniHl];
+      if (row) this._miniPick(row.n);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      this._miniClose(true);
+    } else if (e.key === "Tab") {
+      this._miniClose(false);
+    }
+  }
+
+  _miniOpen() {
+    const m = this._mini;
+    if (!m || m.trig.disabled) return;
+    m.filter.value = "";
+    this._miniRender("");
+    if (typeof m.pop.showPopover === "function") {
+      // The top layer is not clipped by the dashboard column; place it under (or, with no room, over) the selector.
+      const r = m.trig.getBoundingClientRect();
+      const below = window.innerHeight - r.bottom;
+      const up = below < 200 && r.top > below;
+      const s = m.pop.style;
+      s.inset = "auto";
+      s.margin = "0";
+      s.left = `${r.left}px`;
+      s.width = `${r.width}px`;
+      s.top = up ? "auto" : `${r.bottom + 4}px`;
+      s.bottom = up ? `${window.innerHeight - r.top + 4}px` : "auto";
+      m.list.style.maxHeight = `${Math.max(120, Math.min(260, (up ? r.top : below) - 70))}px`;
+      m.pop.showPopover();
+    } else {
+      m.pop.classList.add("open");
+      m.trig.setAttribute("aria-expanded", "true");
+      this._miniOutside = (e) => {
+        if (!e.composedPath().includes(m.panel)) this._miniClose(false);
+      };
+      document.addEventListener("pointerdown", this._miniOutside, true);
+    }
+    m.filter.focus();
+  }
+
+  _miniClose(focus) {
+    const m = this._mini;
+    if (!m) return;
+    if (typeof m.pop.hidePopover === "function" && m.pop.matches(":popover-open")) m.pop.hidePopover();
+    m.pop.classList.remove("open");
+    m.trig.setAttribute("aria-expanded", "false");
+    if (this._miniOutside) {
+      document.removeEventListener("pointerdown", this._miniOutside, true);
+      this._miniOutside = null;
+    }
+    if (focus) m.trig.focus();
+  }
+
+  _miniPick(n) {
+    this._miniClose(true);
+    this._miniChange(String(n));
+  }
+
+  _paintMini(u, names) {
+    const c = this._config;
+    const m = this._mini;
+    if (!m) return;
+    this._miniList = names;
+    const online = this._online();
+    const source = online ? this._miniSource(u) : "mixed";
+    const idle = this._miniMsg || (this._miniBusy ? "SWITCHING..." : "");
+    const lcd = !online
+      ? "OFFLINE"
+      : idle || (source === "mixed" ? "MIXED" : source === 0 ? "NONE" : upper(names[source - 1] || `INPUT ${source}`));
+    const known = typeof source === "number" && source > 0;
+    m.txt.textContent = !online ? "UNAVAILABLE" : idle || (known ? upper(names[source - 1] || `INPUT ${source}`) : "SELECT INPUT");
+    m.trig.disabled = !online || this._miniBusy;
+    if (m.msg) m.msg.textContent = lcd;
+    if (m.foot) m.foot.textContent = upper(c.mini_name || u.name || lcdModel(u.model));
+    const panel = m.panel;
+    const unit = c.unit_color;
+    const vars = unit
+      ? {
+          "--panel-top": unit,
+          "--panel-bottom": `color-mix(in srgb, ${unit} 77%, #000)`,
+          "--panel-edge": `color-mix(in srgb, ${unit} 35%, #000)`,
+        }
+      : {};
+    ["--panel-top", "--panel-bottom", "--panel-edge"].forEach((k) =>
+      vars[k] ? panel.style.setProperty(k, vars[k]) : panel.style.removeProperty(k));
+    panel.classList.toggle("offline", !online);
+    if (!online) this._miniClose(false);
+  }
+
+  _miniShow(text, ms) {
+    clearTimeout(this._miniTimer);
+    this._miniMsg = text;
+    this._miniTimer = setTimeout(() => {
+      this._miniMsg = "";
+      const u = this._unit();
+      if (u.ok && this._mini) this._paintMini(u, this._miniNames(u));
+    }, ms);
+  }
+
+  async _miniChange(value) {
+    const u = this._unit();
+    const n = Number(value);
+    if (!n || !u.ok) return;
+    if (!this._online()) {
+      this._paintMini(u, this._miniNames(u));
+      return;
+    }
+    this._miniBusy = true;
+    this._paintMini(u, this._miniNames(u));
+    try {
+      await this._call("route", { input: String(n), outputs: ["all"], mode: u.audio ? "both" : "video" });
+    } catch (err) {
+      const reason = (err && (err.message || err.error)) || String(err || "Something went wrong");
+      this._miniShow(`ERROR: ${reason}`, 9000);
+    }
+    this._miniBusy = false;
+    const now = this._unit();
+    if (now.ok && this._mini) this._paintMini(now, this._miniNames(now));
   }
 
   /* ------------------------------------------------ building the panel */
@@ -480,6 +783,10 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
     }
     if (!u.offline && this._online()) this._remember(u);
     const c = this._config;
+    if (c.card_type === "mini") {
+      this._refreshMini(u);
+      return;
+    }
     const perRow = this._perRow(u);
     const users = c.show_custom_buttons
       ? c.user_buttons.map((b, i) => (b && !b.hidden && (b.label || b.action) ? i : -1)).filter((i) => i >= 0)
@@ -534,8 +841,8 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
       if (!single) fnItems.push(small("fn", "all", "ALL", 'data-long="All outputs" style="--glow:#fff"'));
       if (u.off) fnItems.push(small("fn", "off", "OFF", 'data-long="Disconnect the chosen output" style="--glow:#fff"'));
     }
-    // TAKE stays when something needs it, even with the function buttons hidden.
-    if (c.show_function || needsTake) fnItems.push(small("fn", "take", "TAKE", 'data-long="Confirm" style="--glow:#fff"'));
+    // ENTER stays when something needs it, even with the function buttons hidden.
+    if (c.show_function || needsTake) fnItems.push(small("fn", "take", "ENTER", 'data-long="Confirm" style="--glow:#fff"'));
     const userItems = users.map((i) => small("user", i, upper(c.user_buttons[i].label || ""), 'style="--glow:#fff"'));
 
     const digitsPer = Math.max(u.inputs, 1) > 99 ? 3 : 2;
@@ -946,7 +1253,7 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
     this._paint(this._unit());
   }
 
-  /* Anything the card is holding while it waits for the next press: an output choice, STO/RCL, TAKE. */
+  /* Anything the card is holding while it waits for the next press: an output choice, STO/RCL, ENTER. */
   _isWaiting() {
     return this._pendingOut || this._levelIn !== null || !!this._fn || this._presetPick !== null || this._userPending !== null;
   }
@@ -1000,7 +1307,7 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
       const outs = Array.from(this._outSet).sort((a, b) => a - b);
       if (!outs.length) return `INPUT ${n} > SELECT OUTPUTS${more ? " OR CHANGE LEVEL" : ""}`;
       const where = outs.length === u.outputs ? "ALL OUTPUTS" : `OUTPUT${outs.length > 1 ? "S" : ""} ${outs.map(pad2).join(" ")}`;
-      return `INPUT ${n} > ${where}. PRESS TAKE`;
+      return `INPUT ${n} > ${where}. PRESS ENTER`;
     }
     if (this._pendingOut && this._sel !== null) {
       const where = this._sel === 0 ? "ALL OUTPUTS" : `OUTPUT ${pad2(this._sel)}`;
@@ -1046,7 +1353,7 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
     if (this._fn) return this._enterPreset(u, n);
     const single = u.outputs === 1;
     if (!single && this._sel === null) {
-      // Input first: choose the outputs it goes to (TAKE confirms) or adjust its level.
+      // Input first: choose the outputs it goes to (ENTER confirms) or adjust its level.
       if (this._levelIn === n) {
         this._cancelAll();
         this._show("CANCELLED", 4000);
@@ -1068,7 +1375,7 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
     this._show(`INPUT ${pad2(n)} > ${where}`, 4000);
   }
 
-  /* TAKE after an input was pressed first: send the route to the outputs chosen. */
+  /* ENTER after an input was pressed first: send the route to the outputs chosen. */
   async _takeRoute(u) {
     const n = this._levelIn;
     const outs = Array.from(this._outSet).sort((a, b) => a - b);
@@ -1206,7 +1513,7 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
     } else if (k === "take") {
       if (this._inputFirst(u)) await this._takeRoute(u);
       else if (u.outputs > 1 && this._pendingOut && this._sel !== null && !this._fn) {
-        // An output was pressed first: TAKE ends its choice, so it stops waiting for an input.
+        // An output was pressed first: ENTER ends its choice, so it stops waiting for an input.
         this._cancelAll();
         this._show("DONE", 4000);
       } else if (this._fn === "sto" && this._presetPick) await this._store(u);
@@ -1286,7 +1593,7 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
     } else {
       this._presetPick = preset;
       this._show(
-        u.filled.includes(preset) ? `PRESET ${preset} FILLED, "TAKE" TO OVERWRITE` : `PRESS "TAKE" TO STORE IN PRESET ${preset}`,
+        u.filled.includes(preset) ? `PRESET ${preset} FILLED, "ENTER" TO OVERWRITE` : `PRESS "ENTER" TO STORE IN PRESET ${preset}`,
         0,
       );
     }
@@ -1305,7 +1612,7 @@ class ExtronAvMatrixPanelCard extends HTMLElement {
     this._cancelAllKeepUser();
     if (b.enforce_take) {
       this._userPending = i;
-      this._show(`RUN ${upper(b.name || b.label || `BUTTON ${i + 1}`)}? PRESS "TAKE" TO CONFIRM`, 0);
+      this._show(`RUN ${upper(b.name || b.label || `BUTTON ${i + 1}`)}? PRESS "ENTER" TO CONFIRM`, 0);
       return;
     }
     return this._runUser(i);
@@ -1519,6 +1826,11 @@ class ExtronAvMatrixPanelCardEditor extends HTMLElement {
     root.innerHTML = "";
     root.appendChild(h("style", { text: EDITOR_CSS }));
     const names = ["Configuration", "Button styles", "Custom buttons", "Button names"];
+    if (this._config.card_type === "mini") {
+      // The Mini card has one short list of options; everything set for the Full card is kept in the configuration.
+      root.appendChild(this._tabConfig());
+      return;
+    }
     root.appendChild(
       h("div", { class: "tabs", role: "tablist" },
         names.map((n, i) =>
@@ -1546,6 +1858,27 @@ class ExtronAvMatrixPanelCardEditor extends HTMLElement {
       text: found.length
         ? "Only the Status sensors of your Extron matrix switchers are listed. The card finds the unit's device from the one you choose."
         : "No Extron matrix Status sensors found. Check that the Extron integration is loaded." }));
+    box.appendChild(this._field("Card type",
+      h("select", { onchange: (e) => { this._set(["card_type"], e.target.value); this._render(); } },
+        [["full", "Full"], ["mini", "Mini"]].map(([v, label]) =>
+          h("option", { value: v, text: label, selected: (c.card_type === "mini" ? "mini" : "full") === v }))),
+      "Mini is a single drop-down that switches every output to one input. Switching back and forth keeps all your Full card settings."));
+    if (c.card_type === "mini") {
+      box.appendChild(this._check("LCD row", ["mini_show_lcd"], c.mini_show_lcd !== false));
+      box.appendChild(h("p", { class: "note",
+        text: "Shows ALL OUTPUTS: and the input name (or MIXED). With the LCD row hidden, the drop-down itself shows when the unit is unavailable, switching, or an error." }));
+      const nm = h("input", { type: "text", value: c.mini_name || "", placeholder: a.name || "Card name",
+        disabled: c.mini_show_name === false, oninput: (e) => this._set(["mini_name"], e.target.value || undefined) });
+      box.appendChild(h("label", { class: "chk" }, [
+        h("input", { type: "checkbox", checked: c.mini_show_name !== false,
+          onchange: (e) => { this._set(["mini_show_name"], e.target.checked); nm.disabled = !e.target.checked; } }),
+        h("span", { text: "Card name at the foot" }),
+      ]));
+      box.appendChild(h("label", { class: "f" }, [nm, h("span", { class: "note", text: "Leave blank to show the unit's name." })]));
+      box.appendChild(this._field("Unit colour",
+        h("input", { type: "color", value: c.unit_color || DEFAULT_UNIT, oninput: (e) => this._set(["unit_color"], e.target.value) })));
+      return box;
+    }
     const single = Number(a.outputs) === 1;
     box.appendChild(this._field("Buttons per row",
       h("select", { onchange: (e) => this._set(["buttons_per_row"], e.target.value ? Number(e.target.value) : undefined) },
@@ -1569,7 +1902,7 @@ class ExtronAvMatrixPanelCardEditor extends HTMLElement {
     }
     box.appendChild(this._check("Function buttons", ["show_function"], c.show_function !== false));
     box.appendChild(h("p", { class: "note",
-      text: "Function buttons are STO, RCL, LOCK, ALL, OFF and TAKE. When they are hidden, presets, OFF and the card lock cannot be used from the card. TAKE is still shown when a custom button needs it, and on a unit with several outputs, where it confirms routing from an input." }));
+      text: "Function buttons are STO, RCL, LOCK, ALL, OFF and ENTER. When they are hidden, presets, OFF and the card lock cannot be used from the card. ENTER is still shown when a custom button needs it, and on a unit with several outputs, where it confirms routing from an input." }));
     box.appendChild(this._check("LOCK button", ["lock_button"], c.lock_button !== false));
     box.appendChild(this._field("Lock button hold time (1-10 seconds)",
       h("input", { type: "number", min: "1", max: "10", step: "1", value: c.lock_hold_time || 3,
@@ -1590,7 +1923,7 @@ class ExtronAvMatrixPanelCardEditor extends HTMLElement {
     box.appendChild(this._field("Cancel waiting actions after (seconds)",
       h("input", { type: "number", min: "3", max: "60", step: "1", value: c.cancel_after || 10,
         onchange: (e) => this._set(["cancel_after"], Number(e.target.value) || 10) }),
-      'Waiting actions (ALL, output selection, STO, RCL and buttons set to "Enforce PRESS "TAKE" before running") cancel themselves after this long without a press. 3 to 60, default 10.'));
+      'Waiting actions (ALL, output selection, STO, RCL and buttons set to "Enforce PRESS "ENTER" before running") cancel themselves after this long without a press. 3 to 60, default 10.'));
     box.appendChild(this._check("Custom buttons", ["show_custom_buttons"], c.show_custom_buttons !== false));
     box.appendChild(this._field("Hold time before displaying a button's long name (0.3 to 3 seconds)",
       h("input", { type: "number", min: "0.3", max: "3", step: "0.1", value: c.hold_time || 0.8,
@@ -1753,7 +2086,7 @@ class ExtronAvMatrixPanelCardEditor extends HTMLElement {
           this._updateUser(i, "entity", e.detail.value || "");
         });
         body.appendChild(ent);
-        body.appendChild(this._check('Enforce PRESS "TAKE" before running', null, !!b.enforce_take, (v) => this._updateUser(i, "enforce_take", v)));
+        body.appendChild(this._check('Enforce PRESS "ENTER" before running', null, !!b.enforce_take, (v) => this._updateUser(i, "enforce_take", v)));
         if (this._confirmDel === i) {
           body.appendChild(h("button", { type: "button", class: "btn danger", text: "Confirm delete",
             onclick: () => {

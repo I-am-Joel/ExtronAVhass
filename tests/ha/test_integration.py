@@ -77,9 +77,12 @@ async def call(hass: HomeAssistant, domain: str, service: str, **data) -> None:
 
 
 async def press_to_arm(hass: HomeAssistant, button: str) -> None:
-    """Press a double-press button once: the first press shows the pop-up warning and arms it."""
-    with pytest.raises(HomeAssistantError, match=r"Press the button again within 10 seconds"):
-        await hass.services.async_call("button", "press", {"entity_id": button}, blocking=True)
+    """Allow guarded actions (the "Guarded: 0. Unguard for 10 seconds?" switch of the button's unit), so the next press acts."""
+    registry = er.async_get(hass)
+    entry_id = registry.async_get(button).config_entry_id
+    guard = registry.async_get_entity_id("switch", DOMAIN, f"{entry_id}_guard")
+    await hass.services.async_call("switch", "turn_on", {"entity_id": guard}, blocking=True)
+    await hass.async_block_till_done()
 
 
 async def enable_hidden(hass: HomeAssistant, entry) -> None:
@@ -120,9 +123,10 @@ async def test_entities_and_states(hass: HomeAssistant) -> None:
     assert state_of(hass, entry, "sensor", "preset_32").state == "empty"
     assert state_of(hass, entry, "button", "preset_3_recall").state == "unavailable"
     names = {s.attributes.get("friendly_name") for s in hass.states.async_all()}
-    assert "Test Extron Output #01 Video Input" in names
-    assert "Test Extron Input #01 Audio Level (default=0)" in names
-    assert "Test Extron Output #24 Audio Volume (default=64)" in names
+    assert "Test Extron Route: Output #01 Video" in names
+    assert "Test Extron Input level: Input #01 Audio (default=0)" in names
+    assert "Test Extron Volume: Output #24 Audio (default=64)" in names
+    assert "Test Extron Guarded: 0. Unguard for 10 seconds?" in names
     await finish(hass, entry, sim)
 
 
@@ -244,7 +248,7 @@ async def test_preset_buttons_and_confirmation(hass: HomeAssistant) -> None:
     assert hass.states.get(sensor).state == "saved"
     assert hass.states.get(recall).state != "unavailable"
 
-    # saved: first press only arms
+    # saved: guarded, so the button is unavailable until guarded actions are allowed
     await call(
         hass,
         "select",
@@ -252,18 +256,22 @@ async def test_preset_buttons_and_confirmation(hass: HomeAssistant) -> None:
         entity_id=entity_id(hass, entry, "select", "out_1_link"),
         option="Input #09",
     )
-    await press_to_arm(hass, save)
+    assert hass.states.get(save).state == "unavailable"
+    await call(hass, "button", "press", entity_id=save)  # Home Assistant skips an unavailable button
     assert sim.presets[5]["video"][1] == 2
+    await press_to_arm(hass, save)
+    assert hass.states.get(save).state != "unavailable"
     assert hass.states.get(save).attributes["armed"] is True
-    # ... and it times out
+    assert "overwrites" in hass.states.get(save).attributes["effect"].lower()
+    # ... and the guard times out
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=11))
     await hass.async_block_till_done()
-    assert hass.states.get(save).attributes["armed"] is False
-    await press_to_arm(hass, save)  # arms again
+    assert hass.states.get(save).state == "unavailable"
+    await press_to_arm(hass, save)  # allowed again
     assert sim.presets[5]["video"][1] == 2
-    await call(hass, "button", "press", entity_id=save)  # second press goes ahead
+    await call(hass, "button", "press", entity_id=save)  # one press goes ahead
     assert sim.presets[5]["video"][1] == 9
-    assert hass.states.get(save).attributes["armed"] is False
+    assert hass.states.get(save).state == "unavailable"  # and the guard switched itself off
 
     # recall
     await call(
@@ -276,7 +284,7 @@ async def test_preset_buttons_and_confirmation(hass: HomeAssistant) -> None:
     await call(hass, "button", "press", entity_id=recall)
     assert sim.video[1] == 9
 
-    # clear also asks twice
+    # clear is guarded too
     await press_to_arm(hass, clear)
     assert 5 in sim.presets
     await call(hass, "button", "press", entity_id=clear)
@@ -513,7 +521,7 @@ async def test_options_flow_names(hass: HomeAssistant) -> None:
     assert state_of(hass, entry, "select", "out_1_video").attributes["options"][0] == "Sky"
     assert (
         state_of(hass, entry, "select", "out_1_video").attributes["friendly_name"]
-        == "Test Extron Lounge TV Input"
+        == "Test Extron Route: Lounge TV"
     )
     await finish(hass, entry, sim)
 

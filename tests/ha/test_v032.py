@@ -293,8 +293,8 @@ async def test_slider_names_carry_their_defaults(hass: HomeAssistant) -> None:
     entry = await setup(hass, sim)
     registry = er.async_get(hass)
     names = [e.original_name for e in er.async_entries_for_config_entry(registry, entry.entry_id)]
-    assert any(n and n.endswith("Volume (default=64)") for n in names)
-    assert any(n and n.endswith("Level (default=0)") for n in names)
+    assert any(n and n.startswith("Volume: ") and n.endswith("(default=64)") for n in names)
+    assert any(n and n.startswith("Input level: ") and n.endswith("(default=0)") for n in names)
     await hass.config_entries.async_unload(entry.entry_id)
     await sim.stop()
 

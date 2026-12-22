@@ -1,4 +1,4 @@
-"""Preset buttons: recall, and (off by default) save and clear, which ask for a second press to overwrite."""
+"""Preset buttons: recall, and (off by default) save and clear, which are guarded once a preset is saved; the resets."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from .entity import (
     ExtronEntity,
     is_scaler,
     preset_attributes,
+    reset_effect,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -42,11 +43,9 @@ async def async_setup_entry(
         ExtronResetButton(
             entry,
             "reset_mutes",
-            "Reset all mutes (double press)",
+            "Guarded: reset all mutes",
             "mdi:volume-off",
-            "unmute the video and audio of every output"
-            if client.audio_present
-            else "unmute the video of every output",
+            reset_effect(client, "reset_mutes"),
             client.async_reset_mutes,
             enabled_by_default=True,
         )
@@ -68,18 +67,18 @@ def _audio_reset_buttons(entry: ExtronConfigEntry, client: Any) -> list[ButtonEn
         ExtronResetButton(
             entry,
             "reset_input_levels",
-            "Reset all input levels (double press)",
+            "Guarded: reset all input levels",
             "mdi:tune-vertical",
-            "set every audio input level back to 0 dB",
+            reset_effect(client, "reset_input_levels"),
             client.async_reset_input_levels,
             enabled_by_default=True,
         ),
         ExtronResetButton(
             entry,
             "reset_output_volumes",
-            "Reset all output volumes (double press)",
+            "Guarded: reset all output volumes",
             "mdi:volume-high",
-            "set the volume of every output to 64 (the top of the unit's scale, full volume), which could be suddenly loud",
+            reset_effect(client, "reset_output_volumes"),
             client.async_reset_output_volumes,
             enabled_by_default=True,
         ),
@@ -95,7 +94,7 @@ class ExtronRecallButton(ExtronEntity, ButtonEntity):
         """Initialise."""
         super().__init__(entry, f"preset_{preset}_recall")
         self._preset = preset
-        self._attr_name = f"Recall preset {preset}"
+        self._attr_name = f"Preset: recall {preset}"
 
     @property
     def available(self) -> bool:
@@ -115,7 +114,7 @@ class ExtronRecallButton(ExtronEntity, ButtonEntity):
 
 
 class _PresetChange(DoublePressButton):
-    """A button that changes a preset; it asks for a second press only if the preset is saved."""
+    """A button that changes a preset; it is guarded only if the preset is saved."""
 
     _attr_entity_category = EntityCategory.CONFIG
     _skip_when_empty = False
@@ -132,11 +131,14 @@ class _PresetChange(DoublePressButton):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Show whether the next press will go ahead, and which preset this is."""
-        return {"armed": self.armed, "preset": self._preset}
+        """Show whether guarded actions are allowed, which preset this is and what the press does."""
+        return {"armed": self.armed, "preset": self._preset, "effect": self._effect()}
 
     def _needs_confirmation(self) -> bool:
         return self._saved()
+
+    def _effect(self) -> str:
+        raise NotImplementedError
 
     def _label(self) -> str:
         info = self._client.presets.get(self._preset)
@@ -145,7 +147,7 @@ class _PresetChange(DoublePressButton):
         return f" ({text})" if text else ""
 
     async def async_press(self) -> None:
-        """Do nothing for an empty preset that cannot be cleared; otherwise as any double press."""
+        """Do nothing for an empty preset that cannot be cleared; otherwise as any guarded press."""
         if self._client.presets.get(self._preset) is None:
             return
         if not self._saved() and self._skip_when_empty:
@@ -154,27 +156,26 @@ class _PresetChange(DoublePressButton):
 
 
 class ExtronSaveButton(_PresetChange):
-    """Save the current ties into a preset (overwrites after a second press if it is already saved)."""
+    """Save the current ties into a preset (guarded if it is already saved)."""
 
     _attr_icon = "mdi:content-save"
 
     def __init__(self, entry: ExtronConfigEntry, preset: int) -> None:
         """Initialise."""
         super().__init__(entry, preset, "save")
-        self._attr_name = f"Save preset {preset} (double press if saved)"
+        self._attr_name = f"Guarded: save preset {preset}"
 
-    def _warning_text(self) -> str:
-        return (
-            f"Preset {self._preset}{self._label()} on {self._entry.title} is saved: "
-            "saving will overwrite it with the current ties."
-        )
+    def _effect(self) -> str:
+        if not self._saved():
+            return "Saves the current ties into this empty preset."
+        return f"Overwrites the saved preset {self._preset}{self._label()} with the current ties."
 
     async def _act(self) -> None:
         await self._call(self._client.async_save_preset(self._preset))
 
 
 class ExtronClearButton(_PresetChange):
-    """Erase a saved preset (after a second press)."""
+    """Erase a saved preset (guarded)."""
 
     _attr_icon = "mdi:delete-outline"
     _skip_when_empty = True
@@ -182,20 +183,17 @@ class ExtronClearButton(_PresetChange):
     def __init__(self, entry: ExtronConfigEntry, preset: int) -> None:
         """Initialise."""
         super().__init__(entry, preset, "clear")
-        self._attr_name = f"Clear preset {preset} (double press if saved)"
+        self._attr_name = f"Guarded: clear preset {preset}"
 
-    def _warning_text(self) -> str:
-        return (
-            f"Preset {self._preset}{self._label()} on {self._entry.title} is saved: "
-            "clearing will erase it."
-        )
+    def _effect(self) -> str:
+        return f"Erases the saved preset {self._preset}{self._label()}."
 
     async def _act(self) -> None:
         await self._call(self._client.async_clear_preset(self._preset))
 
 
 class ExtronResetButton(DoublePressButton):
-    """A milder reset of every mutes, levels or volumes at once. It always needs a second press."""
+    """A reset of every mute, level or volume at once. It is always guarded."""
 
     _attr_entity_category = EntityCategory.CONFIG
 
@@ -220,8 +218,10 @@ class ExtronResetButton(DoublePressButton):
             enabled_by_default or self._data.show_advanced
         )
 
-    def _warning_text(self) -> str:
-        return f"This will {self._effect} on {self._entry.title}."
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Show whether guarded actions are allowed and what this press does."""
+        return {"armed": self.armed, "effect": f"Will {self._effect}."}
 
     async def _act(self) -> None:
         await self._call(self._reset())
@@ -230,7 +230,7 @@ class ExtronResetButton(DoublePressButton):
 class ExtronRefreshContentsButton(ExtronEntity, ButtonEntity):
     """Read what every saved preset holds again (a preset saved at the front panel may not be announced)."""
 
-    _attr_name = "Refresh preset contents"
+    _attr_name = "Preset: refresh contents"
     _attr_entity_category = EntityCategory.CONFIG
     _attr_icon = "mdi:refresh"
 
@@ -246,7 +246,7 @@ class ExtronRefreshContentsButton(ExtronEntity, ButtonEntity):
 class ExtronSyncClockButton(ExtronEntity, ButtonEntity):
     """Set the unit's clock to Home Assistant's local time."""
 
-    _attr_name = "Sync clock"
+    _attr_name = "Clock: sync"
     _attr_entity_category = EntityCategory.CONFIG
     _attr_icon = "mdi:clock-check-outline"
 

@@ -105,7 +105,7 @@ class ExtronLinkedSelect(ExtronEntity, SelectEntity):
         self._output = output
         names = [strip_video(n) for n in self._data.in_video]
         self._names = names
-        self._attr_name = f"{self._data.out_base[output - 1]} Input"
+        self._attr_name = f"Route: {self._data.out_base[output - 1]}"
         self._attr_options = [*source_options(names), SOURCE_MIXED]
 
     @property
@@ -151,7 +151,7 @@ class ExtronLayerSelect(ExtronEntity, SelectEntity):
         self._video = video
         self._names = self._data.in_video if video else self._data.in_audio
         label = self._data.out_video if video else self._data.out_audio
-        self._attr_name = f"{label[output - 1]} Input"
+        self._attr_name = f"Route: {label[output - 1]}"
         self._attr_options = source_options(self._names)
 
     @property
@@ -188,7 +188,7 @@ class ExtronGroupSelect(ExtronEntity, SelectEntity):
         self._is_output = is_output
         self._attr_entity_registry_enabled_default = self._data.show_advanced
         names = self._data.out_base if is_output else self._data.in_base
-        self._attr_name = f"{names[number - 1]} Group"
+        self._attr_name = f"Group: {names[number - 1]}"
 
     @property
     def _groups(self) -> list[int] | None:
@@ -244,7 +244,7 @@ class ExtronLockSelect(ExtronEntity, SelectEntity):
 class ExtronAllOutputsSelect(ExtronEntity, SelectEntity):
     """Choose one input for the video and audio of every output at once (shows Mixed if they differ)."""
 
-    _attr_name = "All outputs Input"
+    _attr_name = "Route: all outputs"
     _attr_icon = "mdi:export-variant"
 
     def __init__(self, entry: ExtronConfigEntry) -> None:
@@ -277,7 +277,7 @@ class ExtronAllOutputsSelect(ExtronEntity, SelectEntity):
 class ExtronTimeZoneSelect(ExtronEntity, SelectEntity):
     """The unit's time zone offset from GMT. Changing it also sets the unit's clock to Home Assistant's local time."""
 
-    _attr_name = "Time zone"
+    _attr_name = "Clock: time zone"
     _attr_entity_category = EntityCategory.CONFIG
     _attr_options: ClassVar[list[str]] = list(ZONE_OPTIONS)
     _attr_icon = "mdi:earth"
@@ -308,7 +308,7 @@ class ExtronTimeZoneSelect(ExtronEntity, SelectEntity):
 class ExtronDaylightSavingSelect(ExtronEntity, SelectEntity):
     """The unit's daylight saving rule. Changing it also sets the unit's clock to Home Assistant's local time."""
 
-    _attr_name = "Daylight saving"
+    _attr_name = "Clock: daylight saving"
     _attr_entity_category = EntityCategory.CONFIG
     _attr_options: ClassVar[list[str]] = list(DST_OPTIONS.values())
     _attr_icon = "mdi:weather-sunny"

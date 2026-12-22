@@ -62,7 +62,7 @@ async def setup_dsc_selects(
     entities: list[SelectEntity] = [
         DscSelect(entry, "input", "Input", "mdi:video-input-component", INPUT_NAMES),
         DscSelect(entry, "auto_switch", "Auto switch", "mdi:swap-horizontal", AUTO_SWITCH),
-        DscSelect(entry, "rate", "Output resolution", "mdi:monitor-screenshot", OUTPUT_RATES),
+        DscSelect(entry, "rate", "Output: resolution", "mdi:monitor-screenshot", OUTPUT_RATES),
         DscSelect(entry, "hdmi_format", "HDMI output format", "mdi:hdmi-port", HDMI_FORMATS),
         DscSelect(entry, "effect", "Video switching effect", "mdi:transition", SWITCH_EFFECTS),
         DscSelect(entry, "test", "Test pattern", "mdi:grid", TEST_PATTERNS),
@@ -100,12 +100,12 @@ async def setup_dsc_numbers(
         DscNumber(entry, "height", "Image height", "mdi:arrow-expand-vertical", 0, 4400, unit="px"),
         DscNumber(entry, "h_position", "Horizontal position", "mdi:arrow-left-right", -2200, 2200, unit="px"),
         DscNumber(entry, "v_position", "Vertical position", "mdi:arrow-up-down", -2200, 2200, unit="px"),
-        DscNumber(entry, "brightness", "Brightness (default=64)", "mdi:brightness-6", 0, 127, slider=True),
-        DscNumber(entry, "contrast", "Contrast (default=64)", "mdi:contrast-circle", 0, 127, slider=True),
-        DscNumber(entry, "detail", "Detail (default=64)", "mdi:image-filter-center-focus", 0, 127, slider=True),
-        DscNumber(entry, "colour", "Colour (default=64)", "mdi:palette", 0, 127, slider=True),
-        DscNumber(entry, "tint", "Tint (default=64)", "mdi:palette-swatch", 0, 127, slider=True),
-        DscNumber(entry, "gain", "Audio gain", "mdi:tune-vertical", -18, 12, unit="dB", slider=True),
+        DscNumber(entry, "brightness", "Picture: brightness (default=64)", "mdi:brightness-6", 0, 127, slider=True),
+        DscNumber(entry, "contrast", "Picture: contrast (default=64)", "mdi:contrast-circle", 0, 127, slider=True),
+        DscNumber(entry, "detail", "Picture: detail (default=64)", "mdi:image-filter-center-focus", 0, 127, slider=True),
+        DscNumber(entry, "colour", "Picture: colour (default=64)", "mdi:palette", 0, 127, slider=True),
+        DscNumber(entry, "tint", "Picture: tint (default=64)", "mdi:palette-swatch", 0, 127, slider=True),
+        DscNumber(entry, "gain", "Audio: gain", "mdi:tune-vertical", -18, 12, unit="dB", slider=True),
         DscNumber(entry, "saver_timeout", "Screen saver timeout (default=501)", "mdi:timer-sand", 0, 501, unit="s", picture=False),
         DscNumber(entry, "menu_timeout", "Menu timeout (default=60)", "mdi:timer-outline", 0, 501, unit="s", picture=False),
     ]
@@ -354,7 +354,7 @@ class DscRecallButton(ExtronEntity, ButtonEntity):
         """Initialise."""
         super().__init__(entry, f"dsc_preset_{preset}_recall")
         self._preset = preset
-        self._attr_name = f"Recall user preset {preset}"
+        self._attr_name = f"User preset: recall {preset}"
 
     @property
     def available(self) -> bool:
@@ -382,7 +382,7 @@ class DscRecallButton(ExtronEntity, ButtonEntity):
 
 
 class DscSaveButton(DoublePressButton):
-    """Save the selected input's settings into a user preset (a saved one is overwritten after a second press)."""
+    """Save the selected input's settings into a user preset (guarded if it is already saved)."""
 
     _attr_icon = "mdi:content-save"
     _attr_entity_category = EntityCategory.CONFIG
@@ -391,27 +391,26 @@ class DscSaveButton(DoublePressButton):
         """Initialise."""
         super().__init__(entry, f"dsc_preset_{preset}_save")
         self._preset = preset
-        self._attr_name = f"Save user preset {preset} (double press if saved)"
+        self._attr_name = f"Guarded: save user preset {preset}"
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Show whether the next press will go ahead."""
-        return {"armed": self.armed, "preset": self._preset}
+        """Show whether guarded actions are allowed, which preset this is and what the press does."""
+        return {"armed": self.armed, "preset": self._preset, "effect": self._effect()}
 
     def _needs_confirmation(self) -> bool:
         info = self._client.presets.get(self._preset)
         return bool(info and info.saved)
 
-    def _warning_text(self) -> str:
+    def _effect(self) -> str:
         info = self._client.presets.get(self._preset)
         name = f" ({info.name})" if info and info.name else ""
-        return (
-            f"User preset {self._preset}{name} on {self._entry.title} is saved: saving will "
-            "overwrite it with the selected input's current settings."
-        )
+        if not self._needs_confirmation():
+            return "Saves the selected input's current settings into this empty user preset."
+        return f"Overwrites the saved user preset {self._preset}{name} with the selected input's current settings."
 
     async def async_press(self) -> None:
-        """Save at once into an empty preset; into a saved one, arm first and save on the second press."""
+        """Save at once into an empty preset; into a saved one, only while guarded actions are allowed."""
         if self._client.presets.get(self._preset) is None:
             return
         await super().async_press()
@@ -567,7 +566,7 @@ class DscEdidSensor(ExtronEntity, SensorEntity):
         """Initialise."""
         super().__init__(entry, f"dsc_edid{number}")
         self._number = number
-        self._attr_name = f"{INPUT_NAMES[number]} EDID"
+        self._attr_name = f"EDID: {INPUT_NAMES[number]}"
 
     @property
     def native_value(self) -> str | None:

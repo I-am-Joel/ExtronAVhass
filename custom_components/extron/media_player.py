@@ -23,6 +23,7 @@ from .entity import (
     ExtronEntity,
     name_to_number,
     number_to_name,
+    reset_effect,
     source_options,
 )
 from .presets import resolve_slot
@@ -36,6 +37,11 @@ ROUTE_SCHEMA = {
 }
 RECALL_SCHEMA = {vol.Required("preset"): cv.string}
 STORE_SCHEMA = {
+    vol.Required("preset"): cv.string,
+    vol.Optional("confirm_overwrite", default=False): cv.boolean,
+}
+RESET_SCHEMA = {vol.Optional("confirm", default=False): cv.boolean}
+CLEAR_SCHEMA = {
     vol.Required("preset"): cv.string,
     vol.Optional("confirm_overwrite", default=False): cv.boolean,
 }
@@ -65,6 +71,10 @@ async def async_setup_entry(
     platform.async_register_entity_service("route", ROUTE_SCHEMA, "async_route")
     platform.async_register_entity_service("recall_preset", RECALL_SCHEMA, "async_recall_preset")
     platform.async_register_entity_service("store_preset", STORE_SCHEMA, "async_store_preset")
+    platform.async_register_entity_service("clear_preset", CLEAR_SCHEMA, "async_clear_preset")
+    platform.async_register_entity_service("reset_mutes", RESET_SCHEMA, "async_reset_mutes")
+    platform.async_register_entity_service("reset_input_levels", RESET_SCHEMA, "async_reset_input_levels")
+    platform.async_register_entity_service("reset_output_volumes", RESET_SCHEMA, "async_reset_output_volumes")
     platform.async_register_entity_service("set_volume", VOLUME_SCHEMA, "async_set_volume")
     platform.async_register_entity_service("set_input_level", LEVEL_SCHEMA, "async_set_input_level")
     platform.async_register_entity_service("set_mute", MUTE_SCHEMA, "async_set_mute")
@@ -179,6 +189,49 @@ class ExtronAllOutputs(ExtronEntity, MediaPlayerEntity):
                 f"Preset {preset} is already saved. Set confirm_overwrite to true if you want to replace it."
             )
         await self._call(self._client.async_save_preset(preset))
+
+    async def async_clear_preset(self, **kwargs: Any) -> None:
+        """Erase a saved preset (``extron.clear_preset``); it needs confirm_overwrite."""
+        self._ensure_writable()
+        preset = self._preset_number(kwargs["preset"])
+        info = self._client.presets.get(preset)
+        if not (info and info.saved):
+            return
+        if not kwargs["confirm_overwrite"]:
+            raise ServiceValidationError(
+                f"Nothing was changed. This action will erase the saved preset {preset}. "
+                "Set Confirm overwrite to go ahead."
+            )
+        await self._call(self._client.async_clear_preset(preset))
+
+    async def _reset(self, key: str, confirm: bool) -> None:
+        """Run one of the three resets (the actions need no guard, only ``confirm``)."""
+        self._ensure_writable()
+        if key != "reset_mutes" and not (self._client.audio_present and self._client.has_levels):
+            raise ServiceValidationError("This unit has no volume or input level controls")
+        if not confirm:
+            raise ServiceValidationError(
+                f"Nothing was changed. This action will {reset_effect(self._client, key)}. "
+                "Set Confirm to go ahead."
+            )
+        action = {
+            "reset_mutes": self._client.async_reset_mutes,
+            "reset_input_levels": self._client.async_reset_input_levels,
+            "reset_output_volumes": self._client.async_reset_output_volumes,
+        }[key]
+        await self._call(action())
+
+    async def async_reset_mutes(self, **kwargs: Any) -> None:
+        """Unmute every output (``extron.reset_mutes``)."""
+        await self._reset("reset_mutes", kwargs["confirm"])
+
+    async def async_reset_input_levels(self, **kwargs: Any) -> None:
+        """Set every input level back to 0 dB (``extron.reset_input_levels``)."""
+        await self._reset("reset_input_levels", kwargs["confirm"])
+
+    async def async_reset_output_volumes(self, **kwargs: Any) -> None:
+        """Set every output volume to 64 (``extron.reset_output_volumes``)."""
+        await self._reset("reset_output_volumes", kwargs["confirm"])
 
     def _check_levels(self) -> None:
         if not self._client.has_levels:
