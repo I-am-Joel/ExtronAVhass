@@ -39,6 +39,7 @@ Depending on the features your device supports, the integration creates one devi
 | Guarded: 0. Unguard for 10 seconds? | `switch` | Switch on to let the **Guarded:** buttons work. It switches itself off after 10 seconds, or as soon as one guarded action has been carried out (configuration category). See [Actions](#actions). |
 | Guarded: reset all mutes | `button` | On by default. Guarded. See [Resets](#resets). |
 | Guarded: reset all input levels / Guarded: reset all output volumes | `button` | On by default. Guarded. See [Resets](#resets). |
+| Guarded: restore saved EDID and HDCP | `button` | DXP only (configuration category). Guarded. See [EDID](#edid). | 
 | Temperature, Fan 1 / 2 speed, voltage rails | `sensor` | Diagnostic. Temperature in °C, fans in rpm. Each unit shows every value it reports and only those (a MAV Plus 1616 reports six, a 2424 reports twelve). |
 | Primary / Secondary power supply | `binary_sensor` | Diagnostic. **On means a fault.** Only on units that report them. |
 | Clock: unit time | `sensor` | Diagnostic. The unit's date and time, as a date-time (read as Home Assistant's local time, which is what **Clock: sync** writes). |
@@ -265,7 +266,7 @@ Advanced EDID controls are exposed. Each input can be set to an EDID that either
 
 **Guarded: restore saved EDID and HDCP.** Puts back the EDID and HDCP settings Home Assistant held before the last reconnect where the unit differed. Use it when "Restore last known configuration on reconnect" is turned off in the device's configuration.
 
-**Restore last known configuration on reconnect.** (Applies to DXP devices after version 0.4.1). If enabled, the integration will restore the device's last known EDID and HDCP settings each time it reconnects, as protection against power failure or memory loss. Turn this off if you configure the device from outside Home Assistant and don't want the integration to override any configuration changes you have made outside of the integration. Applicable devices added prior to 0.4.1 will default this setting to enabled, so as not to break existing behaviour.
+**Restore last known configuration on reconnect.** (Applies to DXP devices after version 0.4.1). If enabled, the integration will restore the device's last known EDID and HDCP settings each time it reconnects, as protection against power failure or memory loss. Turn this off if you configure the device from outside Home Assistant and don't want the integration to override any configuration changes you have made outside of the integration. Applicable devices added prior to 0.4.1 will default this setting to enabled, so as not to break existing behaviour. From 0.4.1 onwards, newly added devices will default to disabled.
 
 ## Presentation scaler (tested on an IN1508)
 
