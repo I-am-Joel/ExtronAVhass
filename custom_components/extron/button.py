@@ -13,6 +13,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from .dsc_entities import is_dsc301, setup_dsc_buttons
+from .dxp import DxpClient
 from .entity import (
     DoublePressButton,
     ExtronConfigEntry,
@@ -52,6 +53,8 @@ async def async_setup_entry(
     )
     if client.audio_present and client.has_levels:
         entities += _audio_reset_buttons(entry, client)
+    if isinstance(client, DxpClient):
+        entities.append(ExtronRestoreSavedButton(entry))
     if client.preset_count:
         entities.append(ExtronRefreshContentsButton(entry))
     for preset in range(1, client.preset_count + 1):
@@ -225,6 +228,34 @@ class ExtronResetButton(DoublePressButton):
 
     async def _act(self) -> None:
         await self._call(self._reset())
+
+
+class ExtronRestoreSavedButton(DoublePressButton):
+    """Put back the EDID and HDCP settings Home Assistant held before the last connection that found the unit different.
+
+    Only meaningful while "Restore last known configuration on reconnect" is off; with it on they are put back
+    automatically. It is guarded because it overwrites what the unit holds now.
+    """
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_name = "Guarded: restore saved EDID and HDCP"
+    _attr_icon = "mdi:backup-restore"
+
+    def __init__(self, entry: ExtronConfigEntry) -> None:
+        """Initialise."""
+        super().__init__(entry, "restore_saved")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Show whether guarded actions are allowed and what this press would put back."""
+        pending = self._client.pending_restore()
+        return {
+            "armed": self.armed,
+            "effect": f"Will put back: {', '.join(pending)}." if pending else "Nothing to put back.",
+        }
+
+    async def _act(self) -> None:
+        await self._call(self._client.async_restore_previous())
 
 
 class ExtronRefreshContentsButton(ExtronEntity, ButtonEntity):

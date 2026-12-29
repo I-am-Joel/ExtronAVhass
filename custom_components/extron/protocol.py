@@ -29,6 +29,7 @@ ESC = "\x1b"
 IAC, DONT, DO, WONT, WILL, SB, SE = 255, 254, 253, 252, 251, 250, 240
 
 KEEPALIVE_SECONDS = 45
+AUTH_REFUSALS_BEFORE_REAUTH = 2  # refusals of the password in a row before reauthentication is asked for
 QUARANTINE_AFTER = 2  # readings that got no answer this many times in a row are left out
 MAX_PRESETS = 32
 MIN_VOLUME, MAX_VOLUME = 0, 64
@@ -788,6 +789,8 @@ class ExtronClient:
         self.last_error_time: datetime | None = None
         self.seeded: dict[str, Any] = {}  # what the unit last told us, kept while it is off (see seed)
         self.sessions = 0  # connections that completed a full read
+        # Called (once, in the event loop) when the unit keeps refusing the password; the client then stops trying.
+        self.on_auth_failed: Callable[[], None] | None = None
 
     # -- what was seen last time (so a unit that is off can still be set up) ----------------------
 
@@ -1591,16 +1594,29 @@ class ExtronClient:
     # -- background task -------------------------------------------------------------------------
 
     async def _run(self) -> None:
-        """Connect, read, listen and keep alive; reconnect forever if the link drops."""
+        """Connect, read, listen and keep alive; reconnect forever if the link drops.
+
+        A refused password is the exception: retrying with the same password cannot work and could lock
+        the unit out, so after two refusals in a row the client stops and asks Home Assistant to start
+        reauthentication (once something is listening; until then the set-up itself deals with it).
+        """
+        refusals = 0
         while True:
             try:
                 await self._session()
+                refusals = 0
             except asyncio.CancelledError:
                 raise
             except ExtronAuthError as err:
+                refusals += 1
                 self._record_error(str(err))
                 _LOGGER.warning("Unit %s: %s", self._host, err)
+                if refusals >= AUTH_REFUSALS_BEFORE_REAUTH and self.on_auth_failed is not None:
+                    self._set_available(False)
+                    self.on_auth_failed()
+                    return
             except Exception as err:  # noqa: BLE001 - whatever goes wrong, start again
+                refusals = 0
                 _LOGGER.debug(
                     "Connection to %s:%s lost: %s", self._host, self._port, err
                 )

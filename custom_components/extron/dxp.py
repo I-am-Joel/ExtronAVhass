@@ -103,6 +103,11 @@ class DxpClient(ExtronClient):
         self.on_record: Callable[[dict[str, Any]], None] | None = None
         self.on_slot_replaced: Callable[[int, bytes], None] | None = None
         self.restored: list[str] = []  # what was put back after the last restart of the unit
+        # Whether to put back what Home Assistant knew each time a connection is made (otherwise the unit's own
+        # settings are taken over); with it off, what was held before a connection that found a difference is kept
+        # in ``previous_record`` for the guarded button.
+        self.restore_on_reconnect = True
+        self.previous_record: dict[str, dict[int, Any]] | None = None
         self._flags_seen: list[int] = []
         self._restoring = False
 
@@ -347,6 +352,44 @@ class DxpClient(ExtronClient):
         if self.restored:
             _LOGGER.info("Put back after the unit restarted: %s", ", ".join(self.restored))
 
+    def _pending(self, known: dict[str, dict[int, Any]]) -> list[str]:
+        """Return what ``known`` holds that the unit does not (what a restore would write)."""
+        pending: list[str] = []
+        if self.supports_edid_files:
+            for slot, wanted in sorted(known["slots"].items()):
+                if slot in EDID_USER_SLOTS and wanted != self.default_edid and self.slot_edid.get(slot) != wanted:
+                    pending.append(f"EDID slot {slot}")
+        for number, file in sorted(known["edid_assign"].items()):
+            if 1 <= number <= self.inputs and self.edid_file.get(number) != file:
+                pending.append(f"EDID of input {number}")
+        for number, on in sorted(known["hdcp"].items()):
+            if 1 <= number <= self.inputs and self.hdcp_auth.get(number) != on:
+                pending.append(f"HDCP authorisation of input {number}")
+        return pending
+
+    def pending_restore(self) -> list[str]:
+        """Return what the guarded restore button would put back now."""
+        if self.read_only or self.previous_record is None:
+            return []
+        return self._pending(self.previous_record)
+
+    async def async_restore_previous(self) -> list[str]:
+        """Put back what Home Assistant held before the last connection that found the unit different."""
+        known, self.previous_record = self.previous_record, None
+        self.restored = []
+        if self.read_only or not known:
+            return []
+        self._restoring = True
+        try:
+            await self._put_back(known)
+        finally:
+            self._restoring = False
+        if self.restored:
+            _LOGGER.info("Put back on request: %s", ", ".join(self.restored))
+        self._remember()
+        self._notify()
+        return list(self.restored)
+
     async def _put_back(self, known: dict[str, dict[int, Any]]) -> None:
         """Write what ``known`` holds wherever the unit differs."""
         if self.supports_edid_files:
@@ -383,7 +426,11 @@ class DxpClient(ExtronClient):
         """Read the DXP's own state; on a new connection, put back what a restart may have lost."""
         await self._read_edid_state()
         if first:
-            await self._restore_after_restart()
+            if self.restore_on_reconnect:
+                await self._restore_after_restart()
+            elif self._pending(self.record):
+                # Take over what the unit reports, but keep what was held until it has been recorded over.
+                self.previous_record = {kind: dict(values) for kind, values in self.record.items()}
         self._remember()
         self._notify()
 

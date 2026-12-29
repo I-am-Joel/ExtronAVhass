@@ -98,10 +98,12 @@
         "data": {
           "refresh_seconds": "Full refresh every (seconds)",
           "show_advanced": "Show advanced controls",
+          "restore_on_reconnect": "Restore last known configuration on reconnect",
           "back": "Back to the menu without saving"
         },
         "data_description": {
-          "show_advanced": "Turns on the group selects and the save and clear preset buttons (they are off by default). Unticking turns them off again."
+          "show_advanced": "Turns on the group selects and the save and clear preset buttons (they are off by default). Unticking turns them off again.",
+          "restore_on_reconnect": "Home Assistant will put back the device's last known EDID and HDCP settings each time it reconnects, as protection against power failure or memory loss. Turn this off if you configure the device from outside Home Assistant."
         }
       },
       "about": {

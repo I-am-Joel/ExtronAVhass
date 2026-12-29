@@ -32,6 +32,7 @@ from .const import (
     CONF_PRESET_DESCRIPTIONS,
     CONF_READ_ONLY,
     CONF_REFRESH_SECONDS,
+    CONF_RESTORE_ON_RECONNECT,
     CONF_SHOW_ADVANCED,
     CONF_UNIT_NAME,
     DEFAULT_PORT,
@@ -155,6 +156,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ExtronConfigEntry) -> bo
         client.on_slot_replaced = lambda slot, old: hass.async_create_task(
             edid_store.async_keep_previous(slot, old)
         )
+        # A unit set up before this option existed has no saved value and keeps putting settings back;
+        # a unit added since has it saved as off.
+        client.restore_on_reconnect = bool(entry.options.get(CONF_RESTORE_ON_RECONNECT, True))
     await client.async_start()
     # The names come from the unit. One that has been seen before is set up from what it said then
     # (its entities show as unavailable until it answers); one never seen waits, so entities are not
@@ -172,6 +176,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ExtronConfigEntry) -> bo
         )
     else:
         unit_store.save_layout(client.layout())
+    # From here a refused password asks for reauthentication instead of retrying for ever.
+    client.on_auth_failed = lambda: entry.async_start_reauth(hass)
 
     in_base = unique_names(
         [client.in_names.get(i, f"Input {i:02d}") for i in range(1, inputs + 1)]

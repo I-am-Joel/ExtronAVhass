@@ -42,6 +42,7 @@ from .const import (
     CONF_PORT,
     CONF_PRESET_DESCRIPTIONS,
     CONF_READ_ONLY,
+    CONF_RESTORE_ON_RECONNECT,
     CONF_REFRESH_SECONDS,
     CONF_SHOW_ADVANCED,
     CONF_UNIT_NAME,
@@ -192,9 +193,12 @@ class ExtronConfigFlow(ConfigFlow, domain=DOMAIN):
                     or f"{user_input[CONF_HOST]}:{user_input[CONF_PORT]}"
                 )
                 self._abort_if_unique_id_configured()
+                # A DXP added now takes over what the unit reports; one set up earlier keeps putting settings back.
+                options = {CONF_RESTORE_ON_RECONNECT: False} if info.get("kind") == KIND_DXP else {}
                 return self.async_create_entry(
                     title=user_input[CONF_NAME].strip() or "Extron AV",
                     data=self._entry_data(user_input, info),
+                    options=options,
                 )
         return self.async_show_form(
             step_id="user",
@@ -338,6 +342,9 @@ class ExtronOptionsFlow(OptionsFlow):
 
     def _is_scaler(self) -> bool:
         return isinstance(getattr(self.config_entry, "runtime_data", None), ScalerData)
+
+    def _is_dxp(self) -> bool:
+        return self.config_entry.data.get(CONF_KIND) == KIND_DXP
 
     def _save(self) -> None:
         """Save what has been changed so far (the reload waits until Configure closes)."""
@@ -498,6 +505,8 @@ class ExtronOptionsFlow(OptionsFlow):
             self._opts[CONF_REFRESH_SECONDS] = int(user_input[CONF_REFRESH_SECONDS])
             if not self._is_scaler():
                 self._opts[CONF_SHOW_ADVANCED] = bool(user_input[CONF_SHOW_ADVANCED])
+            if self._is_dxp():
+                self._opts[CONF_RESTORE_ON_RECONNECT] = bool(user_input[CONF_RESTORE_ON_RECONNECT])
             self._save()
             self._result = "Settings saved."
             return self._menu()
@@ -510,6 +519,10 @@ class ExtronOptionsFlow(OptionsFlow):
             fields[vol.Required(CONF_SHOW_ADVANCED, default=bool(self._opts.get(CONF_SHOW_ADVANCED)))] = (
                 BooleanSelector()
             )
+        if self._is_dxp():
+            fields[
+                vol.Required(CONF_RESTORE_ON_RECONNECT, default=bool(self._opts.get(CONF_RESTORE_ON_RECONNECT, True)))
+            ] = BooleanSelector()
         fields.update(self._back_field())
         return self.async_show_form(step_id="settings", data_schema=vol.Schema(fields))
 

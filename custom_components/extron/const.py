@@ -23,6 +23,7 @@ CONF_OUTPUT_NAMES = "output_names"
 CONF_AUDIO_OUTPUT_NAMES = "audio_output_names"
 CONF_REFRESH_SECONDS = "refresh_seconds"
 CONF_SHOW_ADVANCED = "show_advanced"
+CONF_RESTORE_ON_RECONNECT = "restore_on_reconnect"
 CONF_PRESET_DESCRIPTIONS = "preset_descriptions"
 
 # What kind of unit a Status sensor describes (the card draws itself from this).
