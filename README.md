@@ -269,7 +269,7 @@ Advanced EDID controls are exposed. Each input can be set to an EDID that either
 
 **Saved profiles.** Profiles are kept in Home Assistant, not on the unit. `extron.save_edid_profile` saves one: give a name (up to 40 characters) and exactly one source, which is the display on an output (`output`), an EDID file number 1 to 40 (`file`), or the 256 bytes of an EDID as hex (`text`). `extron.delete_edid_profile` forgets a profile and changes nothing on the unit. Both target any EDID select of the DXP (see [Actions](#actions)). **Configure > EDID profiles** lists the saved profiles with the video modes and audio formats each offers.
 
-**Restore configuration.** If enabled, the integration will restore the device's last known EDID and HDCP settings each time it reconnects, as protection against power failure or memory loss. Turn this off if you configure the device from outside Home Assistant and don't want the integration to override any configuration changes you have made outside of the integration.
+**Restore last known configuration on reconnect.** (Applies to DXP devices after version 0.4.1). If enabled, the integration will restore the device's last known EDID and HDCP settings each time it reconnects, as protection against power failure or memory loss. Turn this off if you configure the device from outside Home Assistant and don't want the integration to override any configuration changes you have made outside of the integration. Applicable devices added prior to 0.4.1 will default this setting to enabled, so as not to break existing behaviour.
 
 ## Presentation scaler (tested on an IN1508)
 
