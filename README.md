@@ -57,10 +57,9 @@ their own names in Home Assistant (see [Names](#names)).
 
 ## Install
 
-1. In HACS choose **Custom repositories**, add this repository's address with
-   the category **Integration**, then download **Extron AV**.
+1. Search for the integration in HACS and choose **Download**.
 2. Restart Home Assistant.
-3. **Settings > Devices & services > Add integration > Extron**.
+3. Add the integration at **Settings > Devices & services > Add integration > Extron**.
 
 Enter the device's IP address if it is connected to your network via Ethernet (the default port is 23). Leave the password empty if it has
 none. If you're connecting a device via an Ethernet to serial bridge then enter the
