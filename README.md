@@ -57,7 +57,7 @@ their own names in Home Assistant (see [Names](#names)).
 
 ## Install
 
-1. Search for the integration in HACS and choose **Download**.
+1. Search for the integration in Marketplace (formerly HACS) and choose **Download**.
 2. Restart Home Assistant.
 3. Add the integration at **Settings > Devices & services > Add integration > Extron**.
 
